@@ -4,6 +4,10 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
+#if defined(MEGACRAFT_ANDROID)
+extern FILE *android_fopen(const char *fileName, const char *mode);
+#define fopen android_fopen
+#endif
 static uint32_t hash(uint32_t x,uint32_t z,uint32_t seed){
     uint32_t n=x*0x9e3779b9u^z*0x85ebca6bu^seed;
     n^=n>>16;n*=0x7feb352du;n^=n>>15;n*=0x846ca68bu;return n^(n>>16);

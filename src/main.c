@@ -8,6 +8,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(MEGACRAFT_MOBILE)
+#include "mobile.h"
+#include "input.h"
+#endif
+#if defined(MEGACRAFT_IOS)
+#include <SDL.h>
+#include <SDL_main.h>
+#endif
 #define PI_F 3.14159265358979323846f
 #define SAVE_FILE "megacraft.edits"
 typedef struct { Vector3 pos; NavPoint path[64]; int count,next,ox,oz,y; float wait; unsigned serial; } Scout;
@@ -15,6 +23,10 @@ typedef struct {
     World world; ChunkMesh meshes[VOXEL_CHUNK_MAX]; Texture2D atlas; Material material;
     Vector3 feet, direction; float yaw,pitch,vy,waterClock; bool paused,palette,grounded,wet;
     int selected; Scout scouts[3]; NavScratch nav; const char *notice; float noticeTime;
+    char savePath[1024];
+#if defined(MEGACRAFT_MOBILE)
+    MobileControls touch; float pendingSave; bool saveDirty;
+#endif
 } Game;
 typedef struct { bool hit; int x,y,z,px,py,pz; } Pick;
 static int floori(float f){return (int)floorf(f);}
@@ -132,54 +144,112 @@ static void rebuild(Game*g,int budget){
     }
 }
 static bool init(void*state){
-    Game*g=state;g->world.seed=714031u;LoadEdits(&g->world,SAVE_FILE);
+    Game*g=state;g->world.seed=714031u;
+#if defined(MEGACRAFT_IOS)
+    char *prefs=SDL_GetPrefPath("Benno111","Megacraft3D");
+    if(!prefs)return false;
+    int length=snprintf(g->savePath,sizeof g->savePath,"%s%s",prefs,SAVE_FILE);
+    SDL_free(prefs);
+    if(length<0||length>=(int)sizeof g->savePath)return false;
+#else
+    snprintf(g->savePath,sizeof g->savePath,"%s",SAVE_FILE);
+#endif
+    LoadEdits(&g->world,g->savePath);
     VoxelWorldInit(&g->world.vox,GenerateChunk,releaseSlot,&g->world);
+#if defined(MEGACRAFT_ANDROID)
+    g->atlas=LoadTexture("blocks.png");
+#else
     g->atlas=LoadTexture(TextFormat("%sassets/blocks.png",GetApplicationDirectory()));
+#endif
     if(!g->atlas.id){TraceLog(LOG_ERROR,"Missing assets/blocks.png");return false;}
     SetTextureFilter(g->atlas,TEXTURE_FILTER_POINT);
     g->material=LoadMaterialDefault();g->material.maps[MATERIAL_MAP_DIFFUSE].texture=g->atlas;
     spawn(g);g->selected=MOSS;g->direction=(Vector3){0,0,1};g->yaw=PI_F/2;
     for(int i=0;i<3;i++)resetScout(g,&g->scouts[i],i);
-    rebuild(g,9);DisableCursor();return true;
+    rebuild(g,9);
+#if !defined(MEGACRAFT_MOBILE)
+    DisableCursor();
+#endif
+    return true;
 }
 static Rectangle tileRect(int id){return (Rectangle){((id-1)%16)*16.f,((id-1)/16)*16.f,16,16};}
 static Rectangle paletteCell(int i,int w,int h){
     float size=fminf((w-48)/16.f,(h-125)/8.f);float x=(w-size*16)/2.f,y=(h-size*8)/2.f+10;
     return (Rectangle){x+(i%16)*size,y+(i/16)*size,size-2,size-2};
 }
+static void cursorForMenu(bool enabled){
+#if !defined(MEGACRAFT_MOBILE)
+    if(enabled)EnableCursor();else DisableCursor();
+#else
+    (void)enabled;
+#endif
+}
+static void saveWorld(Game*g){
+    bool ok=SaveEdits(&g->world,g->savePath);
+    g->notice=ok?"World edits saved":"Save failed";g->noticeTime=3;
+#if defined(MEGACRAFT_MOBILE)
+    if(ok)g->saveDirty=false;
+    g->pendingSave=0;
+#endif
+}
 static bool update(void*state,float dt){
     Game*g=state;dt=clampf(dt,0,.05f);
+    bool pause=IsKeyPressed(KEY_ESCAPE),palette=IsKeyPressed(KEY_E),save=IsKeyPressed(KEY_F5);
+    bool jump=IsKeyDown(KEY_SPACE),jumpPressed=IsKeyPressed(KEY_SPACE),down=IsKeyDown(KEY_LEFT_CONTROL);
+    bool destroy=IsMouseButtonPressed(MOUSE_BUTTON_LEFT),build=IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
+    bool select=destroy;Vector2 selectionPoint=GetMousePosition(),md=GetMouseDelta();
+    float f=(float)IsKeyDown(KEY_W)-(float)IsKeyDown(KEY_S),r=(float)IsKeyDown(KEY_D)-(float)IsKeyDown(KEY_A);
+#if defined(MEGACRAFT_MOBILE)
+    MobileActions a=ReadMobile(&g->touch,g->paused||g->palette);
+    pause|=a.pause;palette|=a.palette;save|=a.save;
+    jump|=a.jump;jumpPressed|=a.jumpPressed;down|=a.down;
+    destroy=a.breakBlock;build=a.placeBlock;select=a.tapped;selectionPoint=a.tap;
+    md=a.look;f+=a.move.y;r+=a.move.x;
+    if(g->paused&&a.tapped&&CheckCollisionPointRec(a.tap,MobileMenuButton()))pause=true;
+    if(g->palette&&a.tapped&&CheckCollisionPointRec(a.tap,MobileMenuButton())){palette=true;select=false;}
+    if(g->saveDirty){g->pendingSave+=dt;if(g->pendingSave>=2)save=true;}
+#endif
     if(IsKeyPressed(KEY_F10))return false;
-    if(IsKeyPressed(KEY_ESCAPE)){g->paused=!g->paused;g->palette=false;if(g->paused)EnableCursor();else DisableCursor();}
-    if(IsKeyPressed(KEY_E)&&!g->paused){g->palette=!g->palette;if(g->palette)EnableCursor();else DisableCursor();}
-    if(IsKeyPressed(KEY_F5)){g->notice=SaveEdits(&g->world,SAVE_FILE)?"World edits saved":"Save failed";g->noticeTime=3;}
+    if(pause){g->paused=!g->paused;g->palette=false;cursorForMenu(g->paused);}
+    if(palette&&!g->paused){g->palette=!g->palette;cursorForMenu(g->palette);}
+    if(save)saveWorld(g);
     if(g->noticeTime>0)g->noticeTime-=dt;
     if(g->paused)return true;
     if(g->palette){
-        if(IsMouseButtonPressed(MOUSE_BUTTON_LEFT))for(int i=0;i<BLOCK_COUNT;i++)
-            if(CheckCollisionPointRec(GetMousePosition(),paletteCell(i,GetScreenWidth(),GetScreenHeight()))){
-                g->selected=i+1;g->palette=false;DisableCursor();break;
+        if(select)for(int i=0;i<BLOCK_COUNT;i++)
+            if(CheckCollisionPointRec(selectionPoint,paletteCell(i,GetScreenWidth(),GetScreenHeight()))){
+                g->selected=i+1;g->palette=false;cursorForMenu(false);break;
             }
         return true;
     }
-    Vector2 md=GetMouseDelta();g->yaw+=md.x*.0027f;g->pitch=clampf(g->pitch-md.y*.0027f,-1.52f,1.52f);
+#if defined(MEGACRAFT_MOBILE)
+    float sensitivity=.004f*450.f/fmaxf(300,(float)GetScreenHeight());
+#else
+    float sensitivity=.0027f;
+#endif
+    g->yaw+=md.x*sensitivity;g->pitch=clampf(g->pitch-md.y*sensitivity,-1.52f,1.52f);
     float cx=cosf(g->yaw),sz=sinf(g->yaw),cp=cosf(g->pitch);
     g->direction=(Vector3){cx*cp,sinf(g->pitch),sz*cp};
-    float f=(float)IsKeyDown(KEY_W)-(float)IsKeyDown(KEY_S),r=(float)IsKeyDown(KEY_D)-(float)IsKeyDown(KEY_A);
     float dx=cx*f-sz*r,dz=sz*f+cx*r,len=sqrtf(dx*dx+dz*dz);
     g->wet=VoxelWaterContains(&g->world.vox,WATER,g->feet.x,g->feet.y+.8f,g->feet.z);
     float speed=g->wet?3.2f:IsKeyDown(KEY_LEFT_SHIFT)?7.4f:4.7f;
     if(len>1){dx/=len;dz/=len;}
-    if(g->wet)g->vy=IsKeyDown(KEY_SPACE)?3.0f:IsKeyDown(KEY_LEFT_CONTROL)?-3.0f:-.7f;
-    else {if(g->grounded&&IsKeyPressed(KEY_SPACE))g->vy=7.6f;g->vy=fmaxf(-30,g->vy-21*dt);}
+    if(g->wet)g->vy=jump?3.0f:down?-3.0f:-.7f;
+    else {if(g->grounded&&jumpPressed)g->vy=7.6f;g->vy=fmaxf(-30,g->vy-21*dt);}
     move(g,dx*speed*dt,g->vy*dt,dz*speed*dt);
     VoxelWorldStream(&g->world.vox,floori(g->feet.x),floori(g->feet.z),2);
     if(g->feet.y<-2)spawn(g);
     int wheel=(int)GetMouseWheelMove();if(wheel)g->selected=((g->selected-1+wheel)%128+128)%128+1;
     for(int i=0;i<9;i++)if(IsKeyPressed(KEY_ONE+i))g->selected=i+1;
     Pick p=pick(g);
-    if(p.hit&&IsMouseButtonPressed(MOUSE_BUTTON_LEFT))EditBlock(&g->world,p.x,p.y,p.z,AIR);
-    if(p.hit&&IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))place(g,p);
+    bool changed=false;
+    if(p.hit&&destroy)changed=EditBlock(&g->world,p.x,p.y,p.z,AIR);
+    if(p.hit&&build)changed=place(g,p)||changed;
+#if defined(MEGACRAFT_MOBILE)
+    if(changed)g->saveDirty=true;
+#else
+    (void)changed;
+#endif
     g->waterClock+=dt;
     if(g->waterClock>=.4f){g->waterClock=0;VoxelWaterStep(&g->world.vox,WATER,floori(g->feet.x),floori(g->feet.z),8);}
     updateScouts(g,dt);rebuild(g,2);
@@ -214,40 +284,86 @@ static void draw(const void*state){
     DrawText("MEGACRAFT 3D",25,23,20,accent);
     DrawText(TextFormat("%d / %d / %d   %d FPS",floori(g->feet.x),floori(g->feet.y),floori(g->feet.z),GetFPS()),25,52,16,RAYWHITE);
     DrawLine(w/2-7,h/2,w/2+7,h/2,RAYWHITE);DrawLine(w/2,h/2-7,w/2,h/2+7,RAYWHITE);
+#if defined(MEGACRAFT_MOBILE)
+    int bx=w/2-110,by=h-59;
+    DrawRectangleRounded((Rectangle){bx,by,220,43},.15f,8,panel);
+    DrawTexturePro(g->atlas,tileRect(g->selected),(Rectangle){bx+8,by+5,32,32},(Vector2){0},0,WHITE);
+    DrawText(blockNames[g->selected],bx+47,by+5,14,RAYWHITE);
+    DrawText("Tap for materials",bx+47,by+23,12,accent);
+    if(!g->palette&&!g->paused)DrawMobile(&g->touch);
+#else
     int bx=w/2-145,by=h-83;
     DrawRectangleRounded((Rectangle){bx,by,290,69},.15f,8,panel);
     DrawTexturePro(g->atlas,tileRect(g->selected),(Rectangle){bx+12,by+10,48,48},(Vector2){0},0,WHITE);
     DrawText(blockNames[g->selected],bx+70,by+12,19,RAYWHITE);
     DrawText(TextFormat("Material %03d / 128  |  E",g->selected),bx+70,by+39,15,accent);
     DrawText("WASD move  |  L/R click edit  |  E materials  |  F5 save",14,h-105,15,RAYWHITE);
+#endif
     if(g->noticeTime>0)DrawText(g->notice,14,94,18,accent);
     if(g->paused){
         DrawRectangle(0,0,w,h,(Color){13,23,33,180});
         const char*title="Exploration paused";DrawText(title,w/2-MeasureText(title,36)/2,h/2-65,36,WHITE);
-        const char*help="Esc resume   |   F5 save   |   F10 quit";DrawText(help,w/2-MeasureText(help,19)/2,h/2,19,accent);
+#if defined(MEGACRAFT_MOBILE)
+        const char*help="Tap Resume to continue";
+#else
+        const char*help="Esc resume   |   F5 save   |   F10 quit";
+#endif
+        DrawText(help,w/2-MeasureText(help,19)/2,h/2,19,accent);
     }else if(g->palette){
         DrawRectangle(0,0,w,h,(Color){13,23,33,235});
         DrawText("Material library",25,20,26,accent);
-        int hovered=0;for(int i=0;i<BLOCK_COUNT;i++){
+#if !defined(MEGACRAFT_MOBILE)
+        int hovered=0;
+#endif
+        for(int i=0;i<BLOCK_COUNT;i++){
             Rectangle rect=paletteCell(i,w,h);DrawTexturePro(g->atlas,tileRect(i+1),rect,(Vector2){0},0,WHITE);
             if(i+1==g->selected)DrawRectangleLinesEx(rect,3,accent);
+#if !defined(MEGACRAFT_MOBILE)
             if(CheckCollisionPointRec(GetMousePosition(),rect)){DrawRectangleLinesEx(rect,2,WHITE);hovered=i+1;}
+#endif
         }
+#if defined(MEGACRAFT_MOBILE)
+        DrawText("Tap a material to select",25,h-30,18,RAYWHITE);
+#else
         DrawText(hovered?blockNames[hovered]:"Choose a material or press E to close",25,h-30,18,RAYWHITE);
+#endif
     }
+#if defined(MEGACRAFT_MOBILE)
+    if(g->paused||g->palette){
+        Rectangle b=MobileMenuButton();
+        DrawRectangleRounded(b,.2f,8,panel);
+        DrawText(g->paused?"Resume":"Close",(int)b.x+5,(int)b.y+10,14,RAYWHITE);
+    }
+#endif
 }
 static void shutdown(void*state){
     Game*g=state;
-    if(g->atlas.id)SaveEdits(&g->world,SAVE_FILE);
+    if(g->atlas.id)SaveEdits(&g->world,g->savePath);
     VoxelWorldDestroy(&g->world.vox);
     if(g->material.maps){g->material.maps[MATERIAL_MAP_DIFFUSE].texture=(Texture2D){0};UnloadMaterial(g->material);}
     if(g->atlas.id)UnloadTexture(g->atlas);
-    EnableCursor();
+    cursorForMenu(true);
 }
-int main(void){
+int main(int argc,char **argv){
+    (void)argc;(void)argv;
     Game*g=calloc(1,sizeof *g);if(!g)return 1;
+#if defined(MEGACRAFT_ANDROID)
+    InitWindow(0,0,"Megacraft 3D");
+#elif defined(MEGACRAFT_IOS)
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_HIGHDPI);
+    InitWindow(1280,720,"Megacraft 3D");
+#else
     SetConfigFlags(FLAG_WINDOW_RESIZABLE);InitWindow(1280,720,"Megacraft 3D");
-    SetWindowMinSize(800,500);SetTargetFPS(60);SetExitKey(KEY_NULL);
+    SetWindowMinSize(800,500);
+#endif
+    if(!IsWindowReady()){free(g);return 1;}
+#if defined(MEGACRAFT_MOBILE)
+    if(!InitInputTouches()){CloseWindow();free(g);return 1;}
+#endif
+    SetTargetFPS(60);SetExitKey(KEY_NULL);
     bool ok=RunGameLoop((GameLogic){init,update,draw,shutdown},g);
+#if defined(MEGACRAFT_MOBILE)
+    CloseInputTouches();
+#endif
     CloseWindow();free(g);return ok?0:1;
 }

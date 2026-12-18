@@ -1,3 +1,10 @@
 /build/
 /assets/blocks/
 megacraft.edits
+/build-ios/
+/android/.gradle/
+/android/app/.cxx/
+/android/app/build/
+/android/local.properties/
+/Payload/
+*.ipa

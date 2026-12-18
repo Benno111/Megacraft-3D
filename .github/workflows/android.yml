@@ -1,0 +1,35 @@
+name: Android
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK and NDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Build test-signed release APK
+        working-directory: android
+        run: gradle :app:assembleRelease --no-daemon
+      - name: Verify native libraries and assets
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          unzip -Z1 "$APK" | grep -Fx assets/blocks.png
+          unzip -Z1 "$APK" | grep -Fx lib/arm64-v8a/libmegacraft.so
+          unzip -Z1 "$APK" | grep -Fx lib/x86_64/libmegacraft.so
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$APK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: megacraft-android
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error

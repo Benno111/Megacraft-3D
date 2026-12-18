@@ -13,17 +13,39 @@ else()
         GIT_TAG 8574751e332aaec6dcad74ca2f60c13fde17525e)
     FetchContent_MakeAvailable(benno111_engine)
 endif()
-add_executable(megacraft src/main.c src/world.c src/meshes.c src/blocks.c)
+set(game_sources src/main.c src/world.c src/meshes.c src/blocks.c)
+if(ANDROID)
+    add_library(megacraft SHARED ${game_sources} src/mobile.c)
+    set_target_properties(megacraft PROPERTIES OUTPUT_NAME megacraft)
+    target_compile_definitions(megacraft PRIVATE MEGACRAFT_MOBILE MEGACRAFT_ANDROID)
+    target_link_options(megacraft PRIVATE "LINKER:-u,ANativeActivity_onCreate")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    add_executable(megacraft MACOSX_BUNDLE ${game_sources} src/mobile.c)
+    target_compile_definitions(megacraft PRIVATE MEGACRAFT_MOBILE MEGACRAFT_IOS)
+    target_link_libraries(megacraft PRIVATE SDL2::SDL2main SDL2::SDL2)
+    target_link_options(megacraft PRIVATE "LINKER:-ObjC")
+    set_target_properties(megacraft PROPERTIES
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.benno111.megacraft3d"
+        MACOSX_BUNDLE_BUNDLE_NAME "Megacraft 3D"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_BUNDLE_VERSION "1"
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist"
+        XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2")
+else()
+    add_executable(megacraft ${game_sources})
+endif()
 target_compile_features(megacraft PRIVATE c_std_11)
 target_link_libraries(megacraft PRIVATE render-framework)
 if(UNIX)
     target_link_libraries(megacraft PRIVATE m)
 endif()
+if(NOT ANDROID)
 add_custom_command(TARGET megacraft POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:megacraft>/assets"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/blocks.png" "$<TARGET_FILE_DIR:megacraft>/assets/blocks.png"
     VERBATIM)
-if(BUILD_TESTING)
+endif()
+if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     add_executable(megacraft-world-test tests/world_test.c src/world.c)
     target_include_directories(megacraft-world-test PRIVATE src)
     target_link_libraries(megacraft-world-test PRIVATE render-framework)

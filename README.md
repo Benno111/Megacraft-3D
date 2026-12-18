@@ -12,7 +12,7 @@ ctest --test-dir build -C Release --output-on-failure
 ./build/megacraft
 ```
 
-On Windows use `build/Release/megacraft.exe` with a multi-config generator. Keep the adjacent `assets/blocks.png` folder. This first version targets keyboard/mouse desktop builds.
+On Windows use `build/Release/megacraft.exe` with a multi-config generator. Keep the adjacent `assets/blocks.png` folder. Use the desktop keyboard/mouse controls below, or the mobile controls described further down.
 
 ## Controls
 - WASD: move; mouse: look; Space: jump/swim up; Ctrl: swim down; Shift: sprint.
@@ -31,3 +31,12 @@ On Windows use `build/Release/megacraft.exe` with a multi-config generator. Keep
 The engine voxel/water extension is pinned to commit `8574751e332aaec6dcad74ca2f60c13fde17525e` on its public feature branch; see [engine PR #7](https://github.com/Benno111-Internal-Projects/Benno111Engene/pull/7).
 
 No assets, characters, or code from Minecraft are used. Megacraft 3D uses GPL-3.0 as the engine is GPL-3.0.
+
+## Mobile builds
+
+Android and iOS are built by separate GitHub Actions workflows on every push and PR.
+The public engine dependency remains pinned and requires no API key.
+
+- **Android:** open the `megacraft-android` artifact for a test-signed optimized APK (arm64-v8a and x86_64). Android 6.0 or later is required. Build locally in `android/` using JDK 17, Gradle 8.10.2, Android SDK 35, NDK 27.2.12479018 and CMake 3.22.1: `gradle :app:assembleRelease`. The release test build uses the debug signing key, which may change between CI machines; it is not intended for Play Store publication.
+- **iOS:** open the `megacraft-ios-unsigned` artifact for an arm64 device IPA (iOS/iPadOS 15+). It is **unsigned** and needs signing or sideloading before installation. Build locally on macOS with Xcode: see `.github/workflows/ios.yml` for the CMake and packaging commands.
+- Mobile controls: left joystick moves, slide on the right to look, use Jump/Dive and Break/Place buttons, tap the material card to choose blocks. Pause and Save are at the top. Changes automatically save after a short interval into the application's private storage.
