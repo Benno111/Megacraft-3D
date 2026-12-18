@@ -1,2 +1,33 @@
-# Megacraft-3D
-A game that is build on the benno111 engine
+# Megacraft 3D
+
+An original creative voxel sandbox in C using the public **Benno111 Engine**. Explore seed-generated rolling hills, dunes, waterways, forests and mineral deposits, and construct with 128 distinct 16×16 pixel materials. Three airborne survey scouts use the engine's grid A* pathfinder to navigate around blocks.
+
+## Build
+Requires a C compiler, CMake 3.20+, Git, and on Linux the raylib X11/OpenGL/audio development packages (see CI). The pinned engine and its own pinned raylib dependency are acquired from public URLs; no API key or GitHub token is required. The initial configure needs internet access. You can also use an existing checkout of the engine feature revision with `-DMEGACRAFT_ENGINE_SOURCE_DIR=/path/to/Benno111Engene`.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
+./build/megacraft
+```
+
+On Windows use `build/Release/megacraft.exe` with a multi-config generator. Keep the adjacent `assets/blocks.png` folder. This first version targets keyboard/mouse desktop builds.
+
+## Controls
+- WASD: move; mouse: look; Space: jump/swim up; Ctrl: swim down; Shift: sprint.
+- Left click: remove a block; right click: place the selected material. Select blue water in the palette to remove a water source.
+- Mouse wheel / 1–9: select materials; E: full material palette.
+- F5: save edited blocks; Esc: pause/resume; F10: exit. Edits also save on normal exit.
+
+## Architecture
+- Engine `VoxelWorldStream`, `VoxelGet`, and `VoxelSet` manage 16×16×64 editable column chunks, at most 25 active chunks in the default radius (the engine permits 49). World generation is coordinate/seed-based and works across positive and negative boundaries; the playable area streams as the player travels. Horizontal extent is practically large but bounded by integer/float coordinate precision.
+- Engine `VoxelWaterStep` and `VoxelWaterContains` simulate spreading sources and immersion; only the immediate 17×17-column region steps every 0.4 seconds. Fluid simulation pauses outside this region. Generated sea and placed sources persist; transient flow is recalculated rather than saved.
+- Engine `NavFind` navigates survey scouts on an obstacle-aware local horizontal grid, not a fully 3D walking-mob navigation system.
+- Engine `RunGameLoop` owns the draw/update lifecycle. Game-specific collision, terrain/block generation, material palette, edit storage and face-culled chunk mesh construction sit above it.
+- Original textures: the committed 256×128 RGBA atlas contains 128 unique 16×16 tiles. Regenerate the atlas and block registry with `python3 tools/make_textures.py` (standard library only). Add `--individual` to export the individual PNGs. Water uses transparency; glass and luminous blocks are currently solid decorative materials.
+- The edit log (up to 65,536 changed blocks) lives in `megacraft.edits` in the working directory. Delete it to reset the world. The starting seed is fixed; this is a single-player creative prototype.
+
+The engine voxel/water extension is pinned to commit `8574751e332aaec6dcad74ca2f60c13fde17525e` on its public feature branch; see [engine PR #7](https://github.com/Benno111-Internal-Projects/Benno111Engene/pull/7).
+
+No assets, characters, or code from Minecraft are used. Megacraft 3D uses GPL-3.0 as the engine is GPL-3.0.
