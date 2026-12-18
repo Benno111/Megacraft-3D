@@ -21,12 +21,12 @@ On Windows use `build/Release/megacraft.exe` with a multi-config generator. Keep
 - F5: save edited blocks; Esc: pause/resume; F10: exit. Edits also save on normal exit.
 
 ## Architecture
-- Engine `VoxelWorldStream`, `VoxelGet`, and `VoxelSet` manage 16×16×64 editable column chunks, at most 25 active chunks in the default radius (the engine permits 49). World generation is coordinate/seed-based and works across positive and negative boundaries; the playable area streams as the player travels. Horizontal extent is bounded only by the signed 64-bit engine range and its overflow safety margin.
+- Engine `VoxelWorldStream`, `VoxelGet`, and `VoxelSet` manage 16×16×64 editable column chunks, at most 25 active chunks in the default radius (the engine permits 49). World generation is coordinate/seed-based and works across positive and negative boundaries; the playable area streams as the player travels. Horizontal coordinates use a rebased world origin; the engine only indexes nearby chunks, while wide global keys identify terrain and edits.
 - Engine `VoxelWaterStep` and `VoxelWaterContains` simulate spreading sources and immersion; only the immediate 17×17-column region steps every 0.4 seconds. Fluid simulation pauses outside this region. Generated sea and placed sources persist; transient flow is recalculated rather than saved.
 - Engine `NavFind` navigates survey scouts on an obstacle-aware local horizontal grid, not a fully 3D walking-mob navigation system.
 - Engine `RunGameLoop` owns the draw/update lifecycle. Game-specific collision, terrain/block generation, material palette, edit storage and face-culled chunk mesh construction sit above it.
 - Original textures: the committed 256×128 RGBA atlas contains 128 unique 16×16 tiles. Regenerate the atlas and block registry with `python3 tools/make_textures.py` (standard library only). Add `--individual` to export the individual PNGs. Water uses transparency; glass and luminous blocks are currently solid decorative materials.
-- The edit log (up to 65,536 changed blocks) lives in `megacraft.edits` in the working directory. Delete it to reset the world. The starting seed is fixed; this is a single-player creative prototype.
+- Each map has a separate edit log (up to 65,536 changed blocks) and player save. The starting seed is fixed; this is a single-player creative prototype.
 
 The engine voxel/water extension is pinned to commit `8262a5d8d842dcefacc792dd81e1ff8b5bdfcecd` on its public feature branch; see [engine PR #7](https://github.com/Benno111-Internal-Projects/Benno111Engene/pull/7).
 
@@ -47,25 +47,42 @@ iOS now selects the engine's native Metal renderer before window creation; other
 platforms retain their existing graphics backend. Jump while swimming upward to
 receive a 9 m/s upward boost as the player leaves the water.
 
-Press T or tap Teleport to enter signed X/Z coordinates. The old one-million-block cap has been removed. The engine's
-signed 64-bit voxel addresses allow X/Z from -9223372036854775680 to
-9223372036854775679 (a 128-block safety margin for terrain and neighboring chunks).
-Positions use signed 64-bit block addresses and integer sub-block fractions
-on all three axes. Floating-point values are only used for local rendering,
-movement offsets and relative calculations; vertical terrain remains 64 blocks tall.
-The game streams the destination and chooses its upper surface automatically.
-Rendering uses chunk-local meshes and a player-relative origin to retain
-precision far from spawn. Spawn returns to the origin area. Teleporting does
-not count as distance walked.
+Press T or tap Teleport to enter X/Z coordinates. Decimal values and scientific
+notation (such as `1e100` or `-1.25e308`) are accepted; the former signed
+64-bit teleport limit no longer applies. Global block keys are 1056-bit
+signed integers, with headroom for local travel, and cover every finite
+binary64 coordinate. Floating-point player movement and rendering stay local;
+absolute block identities are kept exact to avoid losing neighboring blocks
+above 2^53. The world rebases on chunk boundaries when traveling long distances.
+There is still a finite representational limit, rather than a mathematically
+infinite address space. The game finds the destination surface automatically.
+Integer destinations center the player in the target block; decimal destinations
+retain their sub-block offset where collision allows. Spawn returns to the
+origin area. Teleporting does not count as distance walked.
 
-`player_stats.json` is separate from the world edit log. It stores the version,
-world seed, player position, camera yaw/pitch, selected block, time played,
-horizontal movement distance, blocks placed/broken, normal jumps, water exits,
-and teleports. The version 2 JSON stores integer `x`, `y`, `z` block coordinates and
-`x_fraction`, `y_fraction`, `z_fraction` (units of 1/4294967296 block).
-Version 1 player saves and `MEGACRAFT1` world edit logs migrate on load.
-New world edits are written as `MEGACRAFT2` logs. Use an integer-aware JSON
-editor if editing very large coordinates manually.
+## World maps and climate
+
+Open Pause > World maps to switch between independently saved maps:
+Classic (original terrain), Diverse (new default for fresh installations),
+Highlands, Plains, Archipelago, Desert, Frozen, and Rainlands.
+The current world is saved before switching; existing legacy saves stay in
+Classic. Climate and terrain are seed-based, continuous across chunk borders,
+and independent of the current render origin. Temperature and moisture
+noise fields determine forests, deserts, tundra and snow-covered ground;
+continental, relief and river fields generate oceans, beaches, hills,
+mountain ranges, flat plains and river channels. The HUD shows the local
+biome and procedural temperature/moisture estimates. The terrain is still
+64 blocks high. The preset parameters are in `src/world.c`.
+
+`player_stats.json` (Classic) and `player_stats.<map>.json` (other maps) are
+separate from the world edit logs. JSON version 3 writes exact global X/Z
+block coordinates as decimal strings and fractional offsets as decimal
+numbers. Older version 1/2 player saves and `MEGACRAFT1`/`MEGACRAFT2` edit
+logs are read automatically; version 3 edit logs save exact global chunk
+keys, local block indices and map preset. The selected map is remembered
+in `world_map.cfg`. Each player save includes the seed, camera angles,
+selected material, time played, distance traveled, blocks placed/broken,
+normal jumps, water exits and teleports.
 It loads at startup if the world seed matches. Save/F5 writes both
 files, and mobile autosaves the player approximately every eight seconds during
 play. Restore Player in the pause menu or F9 reloads the last player snapshot

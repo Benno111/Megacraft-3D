@@ -16,9 +16,7 @@ extern FILE *android_fopen(const char *fileName,const char *mode);
 #define fopen android_fopen
 #endif
 static bool valid(const PlayerStats*s){
-    return WorldCoordinateValid(s->pos.x.block)&&WorldCoordinateValid(s->pos.z.block)&&
-        AxisValid(s->pos.x)&&AxisValid(s->pos.y)&&AxisValid(s->pos.z)&&
-        s->pos.y.block>=0&&s->pos.y.block<=128&&(s->pos.y.block<128||s->pos.y.fraction==0)&&
+    return AxisValid(s->pos.x)&&AxisValid(s->pos.y)&&AxisValid(s->pos.z)&&s->pos.y.value>=0&&s->pos.y.value<=128&&
         isfinite(s->yaw)&&fabsf(s->yaw)<=6.4f&&isfinite(s->pitch)&&fabsf(s->pitch)<=1.53f&&
         s->selected>=1&&s->selected<=128&&isfinite(s->playSeconds)&&s->playSeconds>=0&&
         isfinite(s->distance)&&s->distance>=0;
@@ -44,18 +42,24 @@ static bool u64(const char *s,uint64_t *v){
     *v=(uint64_t)n;return true;
 }
 static bool decimal(const char*s,double*v){
-    char*end;errno=0;double n=strtod(s,&end);if(errno||*end||!isfinite(n))return false;*v=n;return true;
+    char*end;errno=0;double n=strtod(s,&end);if(*end||!isfinite(n))return false;*v=n;return true;
 }
-/* Legacy saves used doubles and were limited to signed 32-bit positions.
-   Convert their decimal offsets once; never convert a new block address. */
-static bool legacyAxis(const char*s,WorldAxis*out){
-    VoxelCoord block;
-    if(ParseInt64(s,&block)){*out=AxisAt(block);return true;}
-    double n;
-    if(!decimal(s,&n)||n<INT32_MIN||n>(double)INT32_MAX+1)return false;
-    double whole=floor(n);
-    *out=AxisShift(AxisAt((VoxelCoord)whole),n-whole);
-    return true;
+static bool globalAxis(const char*s,WideCoord*origin,WorldAxis*local,bool legacy){
+    GlobalAxis a;
+    if(legacy){if(!WideParse(s,&a))return false;}
+    else {if(!WideParseBlock(s,&a.block))return false;a.fraction=0;}
+    VoxelCoord block=a.block.word[0]&15u;*local=AxisWithFraction(block,a.fraction);
+    *origin=WideAdd(a.block,-block);return true;
+}
+static bool verticalAxis(const char*s,WorldAxis*out){
+    double n;if(!decimal(s,&n)||n<0||n>128)return false;
+    *out=AxisShift(AxisAt(0),n);return true;
+}
+static bool quotedNumber(const char**p,char*out,size_t cap){
+    ws(p);if(**p!='"')return number(p,out,cap);
+    const char*start=++*p;while(**p&&**p!='"')++*p;
+    size_t n=(size_t)(*p-start);if(**p!='"'||n>=cap)return false;
+    memcpy(out,start,n);out[n]=0;++*p;return true;
 }
 bool LoadPlayerStats(const char*path,PlayerStats*out){
     if(!out)return false;
@@ -64,7 +68,7 @@ bool LoadPlayerStats(const char*path,PlayerStats*out){
     bool ok=!ferror(f)&&feof(f);fclose(f);
     if(!ok||memchr(buf,0,n))return false;
     buf[n]=0;
-    const char*p=buf;PlayerStats s={0};unsigned seen=0;uint64_t version=0;char position[3][80]={{0}};
+    const char*p=buf;PlayerStats s={0};unsigned seen=0;uint64_t version=0;char position[3][WIDE_TEXT]={{0}},fractions[3][WIDE_TEXT]={{0}};
     const char *names[]={"version","seed","x","y","z","yaw","pitch","selected_block","play_seconds",
         "distance_traveled","blocks_placed","blocks_broken","jumps","water_exit_jumps","teleports",
         "x_fraction","y_fraction","z_fraction"};
@@ -77,13 +81,13 @@ bool LoadPlayerStats(const char*path,PlayerStats*out){
         for(int i=0;i<18;i++)if(strlen(names[i])==len&&!memcmp(start,names[i],len)){field=i;break;}
         p++;
         if(field<0||(seen&(1u<<field))||!take(&p,':'))return false;
-        char value[80];if(!number(&p,value,sizeof value))return false;
+        char value[WIDE_TEXT];if(!((field==2||field==4)?quotedNumber(&p,value,sizeof value):number(&p,value,sizeof value)))return false;
         uint64_t iv=0;double dv=0;
-        if(field==0||field==1||field==7||field>=10){if(!u64(value,&iv))return false;}
-        else if(field>=5&&!decimal(value,&dv))return false;
+        if(field==0||field==1||field==7||(field>=10&&field<15)){if(!u64(value,&iv))return false;}
+        else if(field>=5&&field<10&&!decimal(value,&dv))return false;
         if((field==5||field==6)&&fabs(dv)>FLT_MAX)return false;
         switch(field){
-            case 0:if(iv!=1&&iv!=2)return false;version=iv;break;
+            case 0:if(iv<1||iv>3)return false;version=iv;break;
             case 1:if(iv>UINT32_MAX)return false;s.seed=(unsigned)iv;break;
             case 2:case 3:case 4:strcpy(position[field-2],value);break;
             case 5:s.yaw=(float)dv;break;case 6:s.pitch=(float)dv;break;
@@ -91,8 +95,7 @@ bool LoadPlayerStats(const char*path,PlayerStats*out){
             case 8:s.playSeconds=dv;break;case 9:s.distance=dv;break;
             case 10:s.placed=iv;break;case 11:s.broken=iv;break;case 12:s.jumps=iv;break;
             case 13:s.waterJumps=iv;break;case 14:s.teleports=iv;break;
-            case 15:s.pos.x.fraction=iv;break;case 16:s.pos.y.fraction=iv;break;
-            case 17:s.pos.z.fraction=iv;break;
+            case 15:case 16:case 17:strcpy(fractions[field-15],value);break;
         }
         seen|=1u<<field;ws(&p);
         if(*p=='}'){p++;break;}
@@ -101,11 +104,20 @@ bool LoadPlayerStats(const char*path,PlayerStats*out){
     ws(&p);
     if(*p)return false;
     if(version==1){
-        if(seen!=((1u<<15)-1)||!legacyAxis(position[0],&s.pos.x)||
-            !legacyAxis(position[1],&s.pos.y)||!legacyAxis(position[2],&s.pos.z))return false;
-    }else if(version==2){
-        if(seen!=((1u<<18)-1)||!ParseInt64(position[0],&s.pos.x.block)||
-            !ParseInt64(position[1],&s.pos.y.block)||!ParseInt64(position[2],&s.pos.z.block))return false;
+        if(seen!=((1u<<15)-1)||!globalAxis(position[0],&s.originX,&s.pos.x,true)||
+            !verticalAxis(position[1],&s.pos.y)||!globalAxis(position[2],&s.originZ,&s.pos.z,true))return false;
+    }else if(version==2||version==3){
+        if(seen!=((1u<<18)-1)||!globalAxis(position[0],&s.originX,&s.pos.x,false)||
+            !verticalAxis(position[1],&s.pos.y)||AxisFraction(s.pos.y)!=0||!globalAxis(position[2],&s.originZ,&s.pos.z,false))return false;
+        WorldAxis*axes[]={&s.pos.x,&s.pos.y,&s.pos.z};
+        for(int i=0;i<3;i++){
+            double fraction;
+            if(version==2){
+                uint64_t ticks;if(!u64(fractions[i],&ticks)||ticks>=POSITION_SCALE)return false;
+                fraction=(double)ticks/POSITION_SCALE;
+            }else if(!decimal(fractions[i],&fraction)||fraction<0||fraction>=1)return false;
+            *axes[i]=AxisWithFraction(AxisBlock(*axes[i]),fraction);
+        }
     }else return false;
     if(!valid(&s))return false;
     *out=s;return true;
@@ -121,9 +133,10 @@ bool SavePlayerStats(const char*path,const PlayerStats*s){
     FILE*f=fopen(temp,"wb");
 #endif
     if(!f)return false;
-    bool ok=fprintf(f,"{\n  \"version\": 2,\n  \"seed\": %u,\n  \"x\": %" PRId64 ",\n  \"y\": %" PRId64 ",\n  \"z\": %" PRId64 ",\n  \"x_fraction\": %" PRIu64 ",\n  \"y_fraction\": %" PRIu64 ",\n  \"z_fraction\": %" PRIu64 ",\n  \"yaw\": %.9g,\n  \"pitch\": %.9g,\n  \"selected_block\": %d,\n  \"play_seconds\": %.17g,\n  \"distance_traveled\": %.17g,\n  \"blocks_placed\": %" PRIu64 ",\n  \"blocks_broken\": %" PRIu64 ",\n  \"jumps\": %" PRIu64 ",\n  \"water_exit_jumps\": %" PRIu64 ",\n  \"teleports\": %" PRIu64 "\n}\n",
-        s->seed,s->pos.x.block,s->pos.y.block,s->pos.z.block,
-        s->pos.x.fraction,s->pos.y.fraction,s->pos.z.fraction,s->yaw,s->pitch,s->selected,s->playSeconds,s->distance,
+    char x[WIDE_TEXT],z[WIDE_TEXT];WideFormat(WideAdd(s->originX,AxisBlock(s->pos.x)),x);WideFormat(WideAdd(s->originZ,AxisBlock(s->pos.z)),z);
+    bool ok=fprintf(f,"{\n  \"version\": 3,\n  \"seed\": %u,\n  \"x\": \"%s\",\n  \"y\": %" PRId64 ",\n  \"z\": \"%s\",\n  \"x_fraction\": %.17g,\n  \"y_fraction\": %.17g,\n  \"z_fraction\": %.17g,\n  \"yaw\": %.9g,\n  \"pitch\": %.9g,\n  \"selected_block\": %d,\n  \"play_seconds\": %.17g,\n  \"distance_traveled\": %.17g,\n  \"blocks_placed\": %" PRIu64 ",\n  \"blocks_broken\": %" PRIu64 ",\n  \"jumps\": %" PRIu64 ",\n  \"water_exit_jumps\": %" PRIu64 ",\n  \"teleports\": %" PRIu64 "\n}\n",
+        s->seed,x,AxisBlock(s->pos.y),z,
+        AxisFraction(s->pos.x),AxisFraction(s->pos.y),AxisFraction(s->pos.z),s->yaw,s->pitch,s->selected,s->playSeconds,s->distance,
         s->placed,s->broken,s->jumps,s->waterJumps,s->teleports)>0;
     if(fclose(f)!=0)ok=false;
 #if !defined(MEGACRAFT_ANDROID)

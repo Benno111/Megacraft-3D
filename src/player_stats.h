@@ -6,6 +6,7 @@
 typedef struct {
     unsigned seed;
     WorldPosition pos;
+    WideCoord originX,originZ;
     float yaw,pitch;
     int selected;
     double playSeconds,distance;

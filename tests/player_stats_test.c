@@ -5,68 +5,47 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-static void sameAxis(WorldAxis a,WorldAxis b){
-    assert(a.block==b.block&&a.fraction==b.fraction);
-}
-static void checkRoundtrip(const char*path,PlayerStats*a,PlayerStats*b){
-    assert(SavePlayerStats(path,a));assert(LoadPlayerStats(path,b));
-    sameAxis(a->pos.x,b->pos.x);sameAxis(a->pos.y,b->pos.y);sameAxis(a->pos.z,b->pos.z);
+static void equalPosition(PlayerStats*a,PlayerStats*b){
+    assert(WideEqual(WideAdd(a->originX,AxisBlock(a->pos.x)),WideAdd(b->originX,AxisBlock(b->pos.x))));
+    assert(WideEqual(WideAdd(a->originZ,AxisBlock(a->pos.z)),WideAdd(b->originZ,AxisBlock(b->pos.z))));
+    assert(AxisFraction(a->pos.x)==AxisFraction(b->pos.x)&&AxisFraction(a->pos.z)==AxisFraction(b->pos.z));
+    assert(AxisBlock(a->pos.y)==AxisBlock(b->pos.y)&&AxisFraction(a->pos.y)==AxisFraction(b->pos.y));
 }
 int main(void){
     const char*path="player-stats-test.json";
-    /* Old saves with decimal positions are imported without changing the seed
-       or stats; new saves retain the integer block and fraction separately. */
     FILE*f=fopen(path,"w");assert(f);
     fputs("{\"version\":1,\"seed\":12,\"x\":-22.25,\"y\":24,\"z\":112.5,\"yaw\":2,\"pitch\":-0.5,"
           "\"selected_block\":128,\"play_seconds\":25.125,\"distance_traveled\":142.5,\"blocks_placed\":18446744073709551615,"
           "\"blocks_broken\":5,\"jumps\":7,\"water_exit_jumps\":3,\"teleports\":4}",f);fclose(f);
     PlayerStats a={0},b={0};
     assert(LoadPlayerStats(path,&a));assert(a.seed==12&&a.selected==128&&a.placed==UINT64_MAX);
-    assert(a.pos.x.block==-23&&a.pos.x.fraction==POSITION_SCALE*3/4);
-    assert(a.pos.y.block==24&&!a.pos.y.fraction&&a.pos.z.block==112&&a.pos.z.fraction==POSITION_SCALE/2);
+    assert(WideEqual(WideAdd(a.originX,AxisBlock(a.pos.x)),WideFromInt(-23))&&AxisFraction(a.pos.x)==.75);
+    assert(AxisBlock(a.pos.y)==24&&!AxisFraction(a.pos.y)&&WideEqual(WideAdd(a.originZ,AxisBlock(a.pos.z)),WideFromInt(112))&&AxisFraction(a.pos.z)==.5);
     assert(a.playSeconds==25.125&&a.distance==142.5&&a.waterJumps==3&&a.teleports==4);
-    checkRoundtrip(path,&a,&b);
-    VoxelCoord coordinate;
-    assert(ParseTeleportCoordinate("2147483648",&coordinate)&&coordinate==INT64_C(2147483648));
-    assert(ParseTeleportCoordinate("-2147483649",&coordinate)&&coordinate==-INT64_C(2147483649));
-    assert(ParseTeleportCoordinate("9007199254740993",&coordinate)&&coordinate==INT64_C(9007199254740993));
-    assert(ParseTeleportCoordinate("-9007199254740993",&coordinate)&&coordinate==-INT64_C(9007199254740993));
-    assert(ParseTeleportCoordinate("9223372036854775679",&coordinate)&&coordinate==WORLD_COORD_MAX);
-    assert(ParseTeleportCoordinate("-9223372036854775680",&coordinate)&&coordinate==WORLD_COORD_MIN);
-    assert(!ParseTeleportCoordinate("9223372036854775807",&coordinate));
-    assert(!ParseTeleportCoordinate("-9223372036854775808",&coordinate));
-    assert(!ParseTeleportCoordinate("9223372036854775808",&coordinate));
-    assert(!ParseTeleportCoordinate("-9223372036854775809",&coordinate));
-    assert(!ParseTeleportCoordinate("999999999999999999999999999",&coordinate));
-    assert(!ParseTeleportCoordinate("1e9",&coordinate));
-    assert(!ParseTeleportCoordinate("-",&coordinate));
-    assert(!ParseTeleportCoordinate("",&coordinate));
-    a.pos.x=AxisShift(AxisAt(INT64_C(9007199254740993)),.125);
-    a.pos.z=AxisShift(AxisAt(-INT64_C(9007199254740993)),.75);
-    checkRoundtrip(path,&a,&b);
-    a.pos.x=AxisShift(AxisAt(WORLD_COORD_MAX),.125);
-    a.pos.z=AxisShift(AxisAt(WORLD_COORD_MIN),.75);
-    checkRoundtrip(path,&a,&b);
-    assert(AxisLocal(b.pos.x,WORLD_COORD_MAX)==.125);
-    assert(AxisLocal(b.pos.z,WORLD_COORD_MIN)==.75);
-    WorldAxis moved=AxisShift(AxisShift(a.pos.x,-.25),.25);sameAxis(moved,a.pos.x);
-    moved=AxisShift(AxisShift(a.pos.z,-1.25),1.25);sameAxis(moved,a.pos.z);
-    assert(BlockDelta(WORLD_COORD_MAX,WORLD_COORD_MIN)>1.8e19);
-    assert(BlockDelta(WORLD_COORD_MIN,WORLD_COORD_MAX)<-1.8e19);
-    assert(AxisShift(AxisAt(INT64_MAX),1).block==INT64_MAX);
-    assert(AxisShift(AxisAt(INT64_MIN),-1).block==INT64_MIN);
-    a.pos.x=AxisAt(WORLD_COORD_MAX+1);assert(!SavePlayerStats(path,&a));
-    a.pos.x=AxisAt(0);a.pos.x.fraction=POSITION_SCALE;assert(!SavePlayerStats(path,&a));
-    assert(LoadPlayerStats(path,&b)&&b.pos.x.block==WORLD_COORD_MAX);
-    a.pos.x=AxisAt(0);a.pos.z=AxisAt(0);a.placed=8;checkRoundtrip(path,&a,&b);
-    /* A complete save with a coordinate that overflows int64 must not change b. */
-    f=fopen(path,"rb");assert(f);
-    char json[4096];size_t n=fread(json,1,sizeof json-1,f);assert(feof(f));fclose(f);json[n]=0;
-    char*x=strstr(json,"\"x\": 0,");assert(x);
-    f=fopen(path,"wb");assert(f);
-    assert(fprintf(f,"%.*s\"x\": 9223372036854775808,%s",(int)(x-json),json,x+strlen("\"x\": 0,"))>0);fclose(f);
-    assert(!LoadPlayerStats(path,&b)&&b.pos.x.block==0&&b.placed==8);
-    f=fopen(path,"w");assert(f);fputs("{\"version\":1,\"x\":1e999}",f);fclose(f);
-    assert(!LoadPlayerStats(path,&b)&&b.placed==8);
+    assert(SavePlayerStats(path,&a)&&LoadPlayerStats(path,&b));equalPosition(&a,&b);
+    f=fopen(path,"w");assert(f);
+    fputs("{\"version\":2,\"seed\":12,\"x\":9223372036854775679,\"y\":24,\"z\":-9223372036854775680,"
+          "\"x_fraction\":536870912,\"y_fraction\":0,\"z_fraction\":3221225472,"
+          "\"yaw\":2,\"pitch\":-0.5,\"selected_block\":128,\"play_seconds\":25,\"distance_traveled\":142,"
+          "\"blocks_placed\":4,\"blocks_broken\":5,\"jumps\":7,\"water_exit_jumps\":3,\"teleports\":4}",f);fclose(f);
+    assert(LoadPlayerStats(path,&a));assert(AxisFraction(a.pos.x)==.125&&AxisFraction(a.pos.z)==.75);
+    assert(WideEqual(WideAdd(a.originX,AxisBlock(a.pos.x)),WideFromInt(INT64_MAX-128)));
+    GlobalAxis x,z;
+    assert(WideParse("1.7976931348623157e308",&x)&&WideParse("-1e308",&z));
+    a.originX=x.block;a.originZ=z.block;a.pos.x=AxisShift(AxisAt(11),.25);a.pos.z=AxisShift(AxisAt(-7),.125);
+    assert(SavePlayerStats(path,&a)&&LoadPlayerStats(path,&b));equalPosition(&a,&b);
+    assert(WideParse("9223372036854775808.5",&x)&&x.fraction==.5);
+    assert(WideParse("-9223372036854775808.25",&z)&&z.fraction==.75);
+    char text[WIDE_TEXT];WideFormat(z.block,text);assert(!strcmp(text,"-9223372036854775809"));
+    WideFormat(WideAdd(x.block,1),text);assert(!strcmp(text,"9223372036854775809"));
+    assert(WideParse("1e100",&x));WideFormat(x.block,text);assert(strlen(text)==101&&text[0]=='1');
+    assert(WideParseBlock(text,&z.block)&&WideEqual(z.block,x.block));
+    assert(!WideParse("1e9999",&x)&&!WideParse("NaN",&x)&&!WideParse("inf",&x)&&!WideParse("1e-",&x));
+    assert(!WideParse(".",&x)&&!WideParse("1.2.3",&x)&&!WideParse("-",&x));
+    assert(!WideParse("1e3099",&x));assert(WideParse("-0.125",&x));
+    assert(WideEqual(x.block,WideFromInt(-1))&&x.fraction==.875);
+    a.pos.x.value=NAN;assert(!SavePlayerStats(path,&a));
+    f=fopen(path,"w");assert(f);fputs("{\"version\":3,\"x\":\"1e9999\"}",f);fclose(f);
+    assert(!LoadPlayerStats(path,&b));
     remove(path);return 0;
 }
