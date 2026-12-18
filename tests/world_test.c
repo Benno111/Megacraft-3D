@@ -20,6 +20,8 @@ int main(void){
  assert(!EditBlock(w,-1,0,0,AIR));
  assert(SaveEdits(w,"world-test.edits"));w->count=0;
  assert(LoadEdits(w,"world-test.edits"));assert(w->count==1);
+ FILE*f=fopen("world-test.edits","w");assert(f);fputs("MEGACRAFT1 1294 1\n-1 5 0 128\n",f);fclose(f);
+ assert(LoadEdits(w,"world-test.edits")&&w->count==1);
  bool dry=false;
  assert(WorldSurface(w,1000,1000,&dry)==-1&&!dry);
  VoxelWorldStream(&w->vox,-300,900,2);
@@ -29,7 +31,14 @@ int main(void){
  assert(WorldSurface(w,-300,900,&dry)==63&&!dry);
  /* Opposite ends of the coordinate space must stream directly, preserve
     edits, and avoid overflowing chunk-local offsets. */
- int farX=WORLD_COORD_MAX,farZ=WORLD_COORD_MIN;
+ VoxelCoord farX=WORLD_COORD_MAX,farZ=WORLD_COORD_MIN;
+ /* Well above the precision range of double, nearby voxels remain distinct. */
+ VoxelCoord huge=INT64_C(9007199254740993);
+ VoxelWorldStream(&w->vox,huge,-huge,2);
+ assert(EditBlock(w,huge,63,-huge,STONE));
+ assert(EditBlock(w,huge+1,63,-huge,LEAVES));
+ assert(VoxelGet(&w->vox,huge,63,-huge)==STONE);
+ assert(VoxelGet(&w->vox,huge+1,63,-huge)==LEAVES);
  VoxelWorldStream(&w->vox,farX,farZ,2);
  assert(WorldSurface(w,farX,farZ,&dry)>=0);
  assert(EditBlock(w,farX,63,farZ,STONE));

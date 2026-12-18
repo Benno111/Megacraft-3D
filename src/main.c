@@ -23,7 +23,7 @@
 #define PI_F 3.14159265358979323846f
 #define SAVE_FILE "megacraft.edits"
 #define STATS_FILE "player_stats.json"
-typedef struct { WorldPosition pos; NavPoint path[64]; int count,next,ox,oz,y; float wait; unsigned serial; } Scout;
+typedef struct { WorldPosition pos; NavPoint path[64]; int count,next; VoxelCoord ox,oz,y; float wait; unsigned serial; } Scout;
 typedef struct {
     World world; ChunkMesh meshes[VOXEL_CHUNK_MAX]; Texture2D atlas; Material material;
     WorldPosition feet; Vector3 direction; float yaw,pitch,vy,waterClock; bool paused,palette,grounded,wet;
@@ -36,19 +36,18 @@ typedef struct {
     MobileControls touch; float pendingSave; bool saveDirty;
 #endif
 } Game;
-typedef struct { bool hit; int x,y,z,px,py,pz; } Pick;
-static int floori(double f){return (int)floor(f);}
+typedef struct { bool hit; VoxelCoord x,y,z,px,py,pz; } Pick;
 static float clampf(float f,float a,float b){return f<a?a:f>b?b:f;}
-static bool solid(Game*g,int x,int y,int z){
+static bool solid(Game*g,VoxelCoord x,VoxelCoord y,VoxelCoord z){
     if(y<0)return true;
     if(!VoxelLoaded(&g->world.vox,x,z))return true;
     uint8_t id=VoxelGet(&g->world.vox,x,y,z);return id!=AIR&&id!=WATER;
 }
 static bool collision(Game*g,WorldPosition p){
-    if(!WorldCoordinateValid(p.x)||!WorldCoordinateValid(p.z))return true;
-    for(int y=floori(p.y+.001f);y<=floori(p.y+1.78f);y++)
-      for(int z=floori(p.z-.28f);z<=floori(p.z+.28f);z++)
-        for(int x=floori(p.x-.28f);x<=floori(p.x+.28f);x++)
+    if(!WorldCoordinateValid(p.x.block)||!WorldCoordinateValid(p.z.block))return true;
+    for(VoxelCoord y=AxisShift(p.y,.001).block;y<=AxisShift(p.y,1.78).block;y++)
+      for(VoxelCoord z=AxisShift(p.z,-.28).block;z<=AxisShift(p.z,.28).block;z++)
+        for(VoxelCoord x=AxisShift(p.x,-.28).block;x<=AxisShift(p.x,.28).block;x++)
           if(solid(g,x,y,z))return true;
     return false;
 }
@@ -56,20 +55,20 @@ static void move(Game*g,float dx,float dy,float dz){
     int steps=1+(int)(fmaxf(fabsf(dx),fmaxf(fabsf(dy),fabsf(dz)))/.15f);
     g->grounded=false;
     for(int i=0;i<steps;i++){
-        WorldPosition p=g->feet;p.x+=dx/steps;if(!collision(g,p))g->feet.x=p.x;
-        p=g->feet;p.z+=dz/steps;if(!collision(g,p))g->feet.z=p.z;
-        p=g->feet;p.y+=dy/steps;if(!collision(g,p))g->feet.y=p.y;
+        WorldPosition p=g->feet;p.x=AxisShift(p.x,dx/steps);if(!collision(g,p))g->feet.x=p.x;
+        p=g->feet;p.z=AxisShift(p.z,dz/steps);if(!collision(g,p))g->feet.z=p.z;
+        p=g->feet;p.y=AxisShift(p.y,dy/steps);if(!collision(g,p))g->feet.y=p.y;
         else {if(dy<0)g->grounded=true;g->vy=0;}
     }
-    WorldPosition check=g->feet;check.y-=.03f;if(collision(g,check))g->grounded=true;
+    WorldPosition check=g->feet;check.y=AxisShift(check.y,-.03);if(collision(g,check))g->grounded=true;
 }
 static void releaseSlot(int slot,void *ctx){World*w=ctx;Game*g=(Game*)w;ReleaseChunkMesh(&g->meshes[slot]);}
-static WorldPosition surfaceAt(Game*g,int x,int z,bool*dry){
+static WorldPosition surfaceAt(Game*g,VoxelCoord x,VoxelCoord z,bool*dry){
     int y=WorldSurface(&g->world,x,z,dry);
-    return (WorldPosition){x+.5,y>=0?y+1.01f:1.01f,z+.5};
+    return (WorldPosition){AxisCenter(x),AxisShift(AxisAt(y>=0?y+1:1),.01),AxisCenter(z)};
 }
 static bool waterAt(Game*g,float offset){
-    return VoxelGet(&g->world.vox,floori(g->feet.x),floori(g->feet.y+offset),floori(g->feet.z))==WATER;
+    return VoxelWaterContains(&g->world.vox,WATER,g->feet.x.block,AxisShift(g->feet.y,offset).block,g->feet.z.block);
 }
 static void resetMotion(Game*g){g->vy=0;g->wet=false;g->grounded=false;}
 static void spawn(Game*g){
@@ -81,7 +80,7 @@ static void spawn(Game*g){
     }
     g->feet=surfaceAt(g,0,0,0);resetMotion(g);
 }
-static void teleportSurface(Game*g,int x,int z){
+static void teleportSurface(Game*g,VoxelCoord x,VoxelCoord z){
     VoxelWorldStream(&g->world.vox,x,z,2);
     g->feet=surfaceAt(g,x,z,0);resetMotion(g);
 }
@@ -89,26 +88,26 @@ static void updateDirection(Game*g){
     float cp=cosf(g->pitch);
     g->direction=(Vector3){cosf(g->yaw)*cp,sinf(g->pitch),sinf(g->yaw)*cp};
 }
-static Vector3 localPosition(WorldPosition p,int ox,int oz){
-    return (Vector3){LocalCoordinate(p.x,ox),p.y,LocalCoordinate(p.z,oz)};
+static Vector3 localPosition(WorldPosition p,VoxelCoord ox,VoxelCoord oz){
+    return (Vector3){(float)AxisLocal(p.x,ox),(float)AxisLocal(p.y,0),(float)AxisLocal(p.z,oz)};
 }
-static Matrix chunkTransform(const VoxelChunk*c,int ox,int oz){
+static Matrix chunkTransform(const VoxelChunk*c,VoxelCoord ox,VoxelCoord oz){
     return (Matrix){.m0=1,.m5=1,.m10=1,.m15=1,
-        .m12=LocalCoordinate((double)c->cx*VOXEL_SIDE,ox),
-        .m14=LocalCoordinate((double)c->cz*VOXEL_SIDE,oz)};
+        .m12=(float)BlockDelta(c->cx*VOXEL_SIDE,ox),
+        .m14=(float)BlockDelta(c->cz*VOXEL_SIDE,oz)};
 }
-static Camera3D camera(const Game*g,int ox,int oz){
+static Camera3D camera(const Game*g,VoxelCoord ox,VoxelCoord oz){
     Vector3 eye=localPosition(g->feet,ox,oz);eye.y+=1.62f;
     return (Camera3D){eye,{eye.x+g->direction.x,eye.y+g->direction.y,eye.z+g->direction.z},{0,1,0},68,CAMERA_PERSPECTIVE};
 }
 /* Amanatides-Woo grid traversal. */
 static Pick pick(Game*g){
-    WorldPosition p=g->feet;p.y+=1.62f;Vector3 d=g->direction;
-    int x=floori(p.x),y=floori(p.y),z=floori(p.z);
+    WorldPosition p=g->feet;p.y=AxisShift(p.y,1.62);Vector3 d=g->direction;
+    VoxelCoord x=p.x.block,y=p.y.block,z=p.z.block;
     int sx=d.x<0?-1:1,sy=d.y<0?-1:1,sz=d.z<0?-1:1;
-    double tx=d.x==0?INFINITY:((sx>0?x+1:x)-p.x)/d.x;
-    double ty=d.y==0?INFINITY:((sy>0?y+1:y)-p.y)/d.y;
-    double tz=d.z==0?INFINITY:((sz>0?z+1:z)-p.z)/d.z;
+    double tx=d.x==0?INFINITY:((sx>0?1:0)-AxisFraction(p.x))/d.x;
+    double ty=d.y==0?INFINITY:((sy>0?1:0)-AxisFraction(p.y))/d.y;
+    double tz=d.z==0?INFINITY:((sz>0?1:0)-AxisFraction(p.z))/d.z;
     double ax=d.x==0?INFINITY:fabs(1.0/d.x),ay=d.y==0?INFINITY:fabs(1.0/d.y),az=d.z==0?INFINITY:fabs(1.0/d.z);
     Pick r={0};double t=0;
     for(int i=0;i<40&&t<=7;i++){
@@ -123,31 +122,31 @@ static Pick pick(Game*g){
 }
 static bool place(Game*g,Pick p){
     if(!p.hit||p.py<=0||p.py>=VOXEL_HEIGHT)return false;
-    int x=p.px,y=p.py,z=p.pz;
+    VoxelCoord x=p.px,y=p.py,z=p.pz;
     uint8_t id=VoxelGet(&g->world.vox,x,y,z);
     if(id&&id!=WATER)return false;
-    if(g->selected!=WATER&&g->feet.x+.28f>x&&g->feet.x-.28f<x+1&&
-       g->feet.z+.28f>z&&g->feet.z-.28f<z+1&&g->feet.y+1.78f>y&&g->feet.y<y+1)return false;
+    if(g->selected!=WATER&&AxisLocal(g->feet.x,x)+.28>0&&AxisLocal(g->feet.x,x)-.28<1&&
+       AxisLocal(g->feet.z,z)+.28>0&&AxisLocal(g->feet.z,z)-.28<1&&AxisLocal(g->feet.y,y)+1.78>0&&AxisLocal(g->feet.y,y)<1)return false;
     return EditBlock(&g->world,x,y,z,(uint8_t)g->selected);
 }
 typedef struct {Game*g;Scout*s;} NavContext;
 static bool navpass(void *context,int x,int z){
-    NavContext*c=context;int wx=c->s->ox+x,wz=c->s->oz+z,y=c->s->y;
+    NavContext*c=context;VoxelCoord wx=c->s->ox+x,wz=c->s->oz+z,y=c->s->y;
     return VoxelLoaded(&c->g->world.vox,wx,wz)&&VoxelGet(&c->g->world.vox,wx,y,wz)==AIR;
 }
 static void resetScout(Game*g,Scout*s,int index){
-    int x=floori(g->feet.x)+5+index*3,z=floori(g->feet.z)+3;
+    VoxelCoord x=g->feet.x.block+5+index*3,z=g->feet.z.block+3;
     int y=GroundHeight(&g->world,x,z)+3;if(y<WORLD_SEA+2)y=WORLD_SEA+2;
-    s->pos=(WorldPosition){x+.5,y+.5f,z+.5};s->y=y;s->count=s->next=0;s->wait=0;
+    s->pos=CenterPosition(x,y,z);s->y=y;s->count=s->next=0;s->wait=0;
 }
 static void updateScouts(Game*g,float dt){
     for(int i=0;i<3;i++){
         Scout*s=&g->scouts[i];
-        if(fabs(s->pos.x-g->feet.x)>26||fabs(s->pos.z-g->feet.z)>26||
-           !VoxelLoaded(&g->world.vox,floori(s->pos.x),floori(s->pos.z)))resetScout(g,s,i);
+        if(fabs(AxisDelta(s->pos.x,g->feet.x))>26||fabs(AxisDelta(s->pos.z,g->feet.z))>26||
+           !VoxelLoaded(&g->world.vox,s->pos.x.block,s->pos.z.block))resetScout(g,s,i);
         s->wait-=dt;
         if(s->next>=s->count && s->wait<=0){
-            int x=floori(s->pos.x),z=floori(s->pos.z);s->ox=x-16;s->oz=z-16;
+            VoxelCoord x=s->pos.x.block,z=s->pos.z.block;s->ox=x-16;s->oz=z-16;
             NavContext context={g,s};s->serial++;
             NavPoint goal={16+(int)((s->serial*13u+i*7u)%19u)-9,16+(int)((s->serial*7u+i*5u)%19u)-9};
             s->count=NavFind(&g->nav,33,33,(NavPoint){16,16},goal,navpass,&context,1089,s->path,64);
@@ -156,9 +155,9 @@ static void updateScouts(Game*g,float dt){
         if(s->next<s->count){
             NavPoint p=s->path[s->next];NavContext context={g,s};
             if(!navpass(&context,p.x,p.y)){s->count=s->next=0;continue;}
-            float dx=s->ox+p.x+.5-s->pos.x,dz=s->oz+p.y+.5-s->pos.z,dist=sqrtf(dx*dx+dz*dz);
+            float dx=(float)AxisDelta(AxisCenter(s->ox+p.x),s->pos.x),dz=(float)AxisDelta(AxisCenter(s->oz+p.y),s->pos.z),dist=sqrtf(dx*dx+dz*dz);
             if(dist<.06f)s->next++;
-            else {float m=fminf(dist,2.1f*dt)/dist;s->pos.x+=dx*m;s->pos.z+=dz*m;}
+            else {float m=fminf(dist,2.1f*dt)/dist;s->pos.x=AxisShift(s->pos.x,dx*m);s->pos.z=AxisShift(s->pos.z,dz*m);}
         }
     }
 }
@@ -167,7 +166,7 @@ static void rebuild(Game*g,int budget){
         int nearest=-1;float distance=1e30f;
         for(int i=0;i<VOXEL_CHUNK_MAX;i++){
             VoxelChunk*c=&g->world.vox.chunks[i];if(!c->active||!c->dirty)continue;
-            float dx=c->cx*16+8-g->feet.x,dz=c->cz*16+8-g->feet.z,d=dx*dx+dz*dz;
+            float dx=(float)-AxisLocal(g->feet.x,c->cx*16+8),dz=(float)-AxisLocal(g->feet.z,c->cz*16+8),d=dx*dx+dz*dz;
             if(d<distance){nearest=i;distance=d;}
         }
         if(nearest<0)break;
@@ -176,7 +175,7 @@ static void rebuild(Game*g,int budget){
 }
 static void increment(uint64_t *value){if(*value<UINT64_MAX)++*value;}
 static bool saveStats(Game*g){
-    g->stats.seed=g->world.seed;g->stats.x=g->feet.x;g->stats.y=g->feet.y;g->stats.z=g->feet.z;
+    g->stats.seed=g->world.seed;g->stats.pos=g->feet;
     g->stats.yaw=g->yaw;g->stats.pitch=g->pitch;g->stats.selected=g->selected;
     g->statsClock=0;
     return SavePlayerStats(g->statsPath,&g->stats);
@@ -184,16 +183,16 @@ static bool saveStats(Game*g){
 static bool restoreStats(Game*g){
     PlayerStats loaded;
     if(!LoadPlayerStats(g->statsPath,&loaded)||loaded.seed!=g->world.seed)return false;
-    int x=floori(loaded.x),z=floori(loaded.z);
+    VoxelCoord x=loaded.pos.x.block,z=loaded.pos.z.block;
     VoxelWorldStream(&g->world.vox,x,z,2);
-    WorldPosition p={loaded.x,loaded.y,loaded.z};
+    WorldPosition p=loaded.pos;
     g->feet=collision(g,p)?surfaceAt(g,x,z,0):p;
     g->stats=loaded;g->yaw=loaded.yaw;g->pitch=loaded.pitch;g->selected=loaded.selected;
     resetMotion(g);updateDirection(g);g->statsClock=0;
     for(int i=0;i<3;i++)resetScout(g,&g->scouts[i],i);
     return true;
 }
-static void doTeleport(Game*g,TeleportAction action,int x,int z){
+static void doTeleport(Game*g,TeleportAction action,VoxelCoord x,VoxelCoord z){
     if(action==TELEPORT_SPAWN)spawn(g);
     else teleportSurface(g,x,z);
     increment(&g->stats.teleports);
@@ -280,7 +279,7 @@ static bool update(void*state,float dt){
     if(g->paused&&select&&CheckCollisionPointRec(selectionPoint,TeleportButton()))teleport=true;
     if(g->teleportOpen){
         if(save)saveWorld(g);
-        int x=0,z=0;
+        VoxelCoord x=0,z=0;
         TeleportAction action=pause||teleport?TELEPORT_CANCEL:UpdateTeleport(&g->teleportMenu,select,selectionPoint,&x,&z);
         if(action!=TELEPORT_WAIT){
             g->teleportOpen=false;cursorForMenu(false);
@@ -290,7 +289,7 @@ static bool update(void*state,float dt){
     }
     if(teleport){
         g->teleportOpen=true;g->paused=false;g->palette=false;
-        OpenTeleport(&g->teleportMenu,floori(g->feet.x),floori(g->feet.z));cursorForMenu(true);return true;
+        OpenTeleport(&g->teleportMenu,g->feet.x.block,g->feet.z.block);cursorForMenu(true);return true;
     }
     if(restore){
         bool ok=restoreStats(g);g->notice=ok?"Player restored":"No valid player save";g->noticeTime=3;
@@ -333,11 +332,11 @@ static bool update(void*state,float dt){
     move(g,dx*speed*dt,g->vy*dt,dz*speed*dt);
     g->wet=waterAt(g,.8f);
     // Boost once when rising out of the swim volume, not while submerged.
-    if(ApplyWaterExitBoost(wasWet,g->wet,jump,previous.y,g->feet.y,&g->vy))increment(&g->stats.waterJumps);
+    if(ApplyWaterExitBoost(wasWet,g->wet,jump,(float)AxisLocal(previous.y,0),(float)AxisLocal(g->feet.y,0),&g->vy))increment(&g->stats.waterJumps);
     g->stats.playSeconds+=elapsed;
-    g->stats.distance+=hypot((double)g->feet.x-previous.x,(double)g->feet.z-previous.z);
-    VoxelWorldStream(&g->world.vox,floori(g->feet.x),floori(g->feet.z),2);
-    if(g->feet.y<-2)spawn(g);
+    g->stats.distance+=hypot(AxisDelta(g->feet.x,previous.x),AxisDelta(g->feet.z,previous.z));
+    VoxelWorldStream(&g->world.vox,g->feet.x.block,g->feet.z.block,2);
+    if(g->feet.y.block<-2)spawn(g);
     int wheel=(int)GetMouseWheelMove();if(wheel)g->selected=((g->selected-1+wheel)%128+128)%128+1;
     for(int i=0;i<9;i++)if(IsKeyPressed(KEY_ONE+i))g->selected=i+1;
     Pick p=pick(g);
@@ -354,7 +353,7 @@ static bool update(void*state,float dt){
     (void)changed;
 #endif
     g->waterClock+=dt;
-    if(g->waterClock>=.4f){g->waterClock=0;VoxelWaterStep(&g->world.vox,WATER,floori(g->feet.x),floori(g->feet.z),8);}
+    if(g->waterClock>=.4f){g->waterClock=0;VoxelWaterStep(&g->world.vox,WATER,g->feet.x.block,g->feet.z.block,8);}
     updateScouts(g,dt);rebuild(g,2);
     return true;
 }
@@ -362,7 +361,7 @@ static void draw(const void*state){
     Game*g=(Game*)state;int w=GetScreenWidth(),h=GetScreenHeight();
     /* Render relative to a nearby integer origin; chunk meshes stay local
      * and need no rebuild just because the origin moves. */
-    int ox=floori(g->feet.x),oz=floori(g->feet.z);
+    VoxelCoord ox=g->feet.x.block,oz=g->feet.z.block;
     ClearBackground((Color){154,199,223,255});BeginMode3D(camera(g,ox,oz));
     for(int i=0;i<VOXEL_CHUNK_MAX;i++)if(g->meshes[i].solid.vertexCount)DrawMesh(g->meshes[i].solid,g->material,chunkTransform(&g->world.vox.chunks[i],ox,oz));
     for(int i=0;i<3;i++){
@@ -375,13 +374,13 @@ static void draw(const void*state){
     for(int n=0;n<VOXEL_CHUNK_MAX;n++){
         int best=-1;float far=-1;
         for(int i=0;i<VOXEL_CHUNK_MAX;i++)if(!used[i]&&g->meshes[i].water.vertexCount){
-            VoxelChunk*c=&g->world.vox.chunks[i];float dx=c->cx*16+8-g->feet.x,dz=c->cz*16+8-g->feet.z;
+            VoxelChunk*c=&g->world.vox.chunks[i];float dx=(float)-AxisLocal(g->feet.x,c->cx*16+8),dz=(float)-AxisLocal(g->feet.z,c->cz*16+8);
             float d=dx*dx+dz*dz;if(d>far){far=d;best=i;}
         }
         if(best<0)break;
         used[best]=true;DrawMesh(g->meshes[best].water,g->material,chunkTransform(&g->world.vox.chunks[best],ox,oz));
     }
-    Pick p=pick(g);if(p.hit)DrawCubeWires((Vector3){LocalCoordinate(p.x+.5,ox),p.y+.5f,LocalCoordinate(p.z+.5,oz)},1.004f,1.004f,1.004f,(Color){35,44,55,255});
+    Pick p=pick(g);if(p.hit)DrawCubeWires((Vector3){(float)AxisLocal(AxisCenter(p.x),ox),(float)AxisLocal(AxisCenter(p.y),0),(float)AxisLocal(AxisCenter(p.z),oz)},1.004f,1.004f,1.004f,(Color){35,44,55,255});
     EndMode3D();
     if(waterAt(g,1.62f))DrawRectangle(0,0,w,h,(Color){20,100,150,90});
     const Color panel={23,36,49,225},accent={246,190,103,255};
@@ -391,9 +390,8 @@ static void draw(const void*state){
 #else
     DrawText("MEGACRAFT 3D",25,23,20,accent);
 #endif
-    const char*coords=TextFormat("%d / %d / %d   %d FPS",floori(g->feet.x),floori(g->feet.y),floori(g->feet.z),GetFPS());
-    int coordFont=16;while(coordFont>10&&MeasureText(coords,coordFont)>263)coordFont--;
-    DrawText(coords,25,52,coordFont,RAYWHITE);
+    DrawText(TextFormat("X: %" PRId64 "  Y: %" PRId64,g->feet.x.block,g->feet.y.block),25,48,13,RAYWHITE);
+    DrawText(TextFormat("Z: %" PRId64 "  %d FPS",g->feet.z.block,GetFPS()),25,65,13,RAYWHITE);
     DrawLine(w/2-7,h/2,w/2+7,h/2,RAYWHITE);DrawLine(w/2,h/2-7,w/2,h/2+7,RAYWHITE);
 #if defined(MEGACRAFT_MOBILE)
     int bx=w/2-110,by=h-59;

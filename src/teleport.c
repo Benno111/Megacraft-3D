@@ -13,10 +13,10 @@ static Rectangle rect(float x,float y,float w,float h){
 static Rectangle field(int i){return rect(20+210*i,46,200,42);}
 static Rectangle digit(int i){return rect(20+100*(i%4),106+49*(i/4),94,43);}
 static Rectangle action(int i){return rect(20+134*i,278,126,42);}
-void OpenTeleport(TeleportMenu*m,int x,int z){
+void OpenTeleport(TeleportMenu*m,VoxelCoord x,VoxelCoord z){
     *m=(TeleportMenu){0};
-    snprintf(m->coord[0],sizeof m->coord[0],"%d",x);
-    snprintf(m->coord[1],sizeof m->coord[1],"%d",z);
+    snprintf(m->coord[0],sizeof m->coord[0],"%" PRId64,x);
+    snprintf(m->coord[1],sizeof m->coord[1],"%" PRId64,z);
 }
 static void edit(TeleportMenu*m,int key){
     char*s=m->coord[m->focus];size_t n=strlen(s);m->invalid=false;
@@ -29,7 +29,7 @@ static void edit(TeleportMenu*m,int key){
         s[n]=(char)key;s[n+1]=0;
     }
 }
-TeleportAction UpdateTeleport(TeleportMenu*m,bool tapped,Vector2 point,int*x,int*z){
+TeleportAction UpdateTeleport(TeleportMenu*m,bool tapped,Vector2 point,VoxelCoord*x,VoxelCoord*z){
     const char keys[]="123-456B7890";
     if(IsKeyPressed(KEY_TAB))m->focus=1-m->focus;
     if(IsKeyPressed(KEY_BACKSPACE))edit(m,'B');
@@ -50,7 +50,8 @@ TeleportAction UpdateTeleport(TeleportMenu*m,bool tapped,Vector2 point,int*x,int
     return TELEPORT_WAIT;
 }
 static void centered(Rectangle r,const char*s,int font,Color color){
-    font=(int)fmaxf(10,font*scale());
+    font=(int)fmaxf(8,font*scale());
+    while(font>6&&MeasureText(s,font)>r.width-4)font--;
     DrawText(s,(int)(r.x+(r.width-MeasureText(s,font))*.5f),(int)(r.y+(r.height-font)*.5f),font,color);
 }
 void DrawTeleport(const TeleportMenu*m){
@@ -65,7 +66,7 @@ void DrawTeleport(const TeleportMenu*m){
     }
     const char*keys[]={"1","2","3","+/-","4","5","6","Del","7","8","9","0"};
     for(int i=0;i<12;i++){Rectangle r=digit(i);DrawRectangleRounded(r,.12f,8,button);centered(r,keys[i],19,RAYWHITE);}
-    centered(rect(20,251,400,22),m->invalid?TextFormat("X/Z range: %d to %d",WORLD_COORD_MIN,WORLD_COORD_MAX):"Choose X and Z; the game finds the surface",14,m->invalid?ORANGE:RAYWHITE);
+    centered(rect(20,251,400,22),m->invalid?TextFormat("X/Z range: %" PRId64 " to %" PRId64,WORLD_COORD_MIN,WORLD_COORD_MAX):"Choose X and Z; the game finds the surface",14,m->invalid?ORANGE:RAYWHITE);
     const char*labels[]={"Cancel","Spawn","Teleport"};
     for(int i=0;i<3;i++){Rectangle r=action(i);DrawRectangleRounded(r,.12f,8,i==2?accent:button);centered(r,labels[i],18,i==2?panel:RAYWHITE);}
 }

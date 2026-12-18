@@ -5,8 +5,8 @@
 #include "coordinates.h"
 typedef struct {
     unsigned seed;
-    double x,z;
-    float y,yaw,pitch;
+    WorldPosition pos;
+    float yaw,pitch;
     int selected;
     double playSeconds,distance;
     uint64_t placed,broken,jumps,waterJumps,teleports;
