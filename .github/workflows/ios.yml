@@ -31,7 +31,7 @@ jobs:
           plutil -lint "$APP/Info.plist"
           EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
           test -f "$APP/$EXECUTABLE"
-          lipo -verify_arch arm64 "$APP/$EXECUTABLE"
+          lipo "$APP/$EXECUTABLE" -verify_arch arm64
           mkdir -p Payload
           ditto "$APP" Payload/megacraft.app
           # Stage the canonical game atlas in the flat app bundle so the IPA
