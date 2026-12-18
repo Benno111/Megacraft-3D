@@ -20,17 +20,28 @@ jobs:
         run: cmake --build build-ios --config Release --target megacraft --parallel
       - name: Package unsigned IPA
         run: |
-          set -euo pipefail
-          APP="$(find build-ios -type d -name megacraft.app -print -quit)"
-          test -d "$APP"
-          test -f "$APP/assets/blocks.png"
-          test -f "$APP/megacraft"
-          lipo -verify_arch arm64 "$APP/megacraft"
+          set -euxo pipefail
+          APP=build-ios/Release-iphoneos/megacraft.app
+          if [[ ! -d "$APP" ]]; then
+            echo "::error::Expected device app at $APP"
+            find build-ios -type d -name '*.app' -print
+            exit 1
+          fi
+          test -f "$APP/Info.plist"
           plutil -lint "$APP/Info.plist"
+          EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+          test -f "$APP/$EXECUTABLE"
+          lipo -verify_arch arm64 "$APP/$EXECUTABLE"
           mkdir -p Payload
           ditto "$APP" Payload/megacraft.app
+          # Stage the canonical game atlas in the flat app bundle so the IPA
+          # cannot accidentally omit it even if Xcode places resources elsewhere.
+          mkdir -p Payload/megacraft.app/assets
+          install -m 644 assets/blocks.png Payload/megacraft.app/assets/blocks.png
+          cmp assets/blocks.png Payload/megacraft.app/assets/blocks.png
           zip -qry megacraft-unsigned.ipa Payload
           unzip -t megacraft-unsigned.ipa
+          unzip -p megacraft-unsigned.ipa Payload/megacraft.app/assets/blocks.png | cmp - assets/blocks.png
       - uses: actions/upload-artifact@v4
         with:
           name: megacraft-ios-unsigned

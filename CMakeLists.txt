@@ -30,7 +30,8 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
         MACOSX_BUNDLE_BUNDLE_VERSION "1"
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist"
-        XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2")
+        XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.benno111.megacraft3d")
 else()
     add_executable(megacraft ${game_sources})
 endif()
@@ -39,8 +40,15 @@ target_link_libraries(megacraft PRIVATE render-framework)
 if(UNIX)
     target_link_libraries(megacraft PRIVATE m)
 endif()
-if(NOT ANDROID)
-add_custom_command(TARGET megacraft POST_BUILD
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    # Put data in the flat iPhoneOS application bundle itself (not an
+    # intermediate Xcode product directory).
+    add_custom_command(TARGET megacraft POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_DIR:megacraft>/assets"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/blocks.png" "$<TARGET_BUNDLE_DIR:megacraft>/assets/blocks.png"
+        VERBATIM)
+elseif(NOT ANDROID)
+    add_custom_command(TARGET megacraft POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:megacraft>/assets"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/blocks.png" "$<TARGET_FILE_DIR:megacraft>/assets/blocks.png"
     VERBATIM)
