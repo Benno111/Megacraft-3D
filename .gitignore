@@ -8,3 +8,5 @@ megacraft.edits
 /android/local.properties/
 /Payload/
 *.ipa
+/player_stats.json
+/player_stats.json.tmp

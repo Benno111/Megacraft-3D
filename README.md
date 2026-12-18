@@ -40,3 +40,24 @@ The public engine dependency remains pinned and requires no API key.
 - **Android:** open the `megacraft-android` artifact for a test-signed optimized APK (arm64-v8a and x86_64). Android 6.0 or later is required. Build locally in `android/` using JDK 17, Gradle 8.10.2, Android SDK 35, NDK 27.2.12479018 and CMake 3.22.1: `gradle :app:assembleRelease`. The release test build uses the debug signing key, which may change between CI machines; it is not intended for Play Store publication.
 - **iOS:** open the `megacraft-ios-unsigned` artifact for an arm64 device IPA (iOS/iPadOS 15+). It is **unsigned** and needs signing or sideloading before installation. Build locally on macOS with Xcode: see `.github/workflows/ios.yml` for the CMake and packaging commands.
 - Mobile controls: left joystick moves, slide on the right to look, use Jump/Dive and Break/Place buttons, tap the material card to choose blocks. Pause and Save are at the top. Changes automatically save after a short interval into the application's private storage.
+
+## Player progress and travel
+
+iOS now selects the engine's native Metal renderer before window creation; other
+platforms retain their existing graphics backend. Jump while swimming upward to
+receive a 9 m/s upward boost as the player leaves the water.
+
+Press T or tap Teleport to enter signed X/Z coordinates (within ±999999); the
+game streams the destination and chooses its upper surface automatically.
+Spawn returns to the origin area. Teleporting does not count as distance walked.
+
+`player_stats.json` is separate from the world edit log. It stores the version,
+world seed, player position, camera yaw/pitch, selected block, time played,
+horizontal movement distance, blocks placed/broken, normal jumps, water exits,
+and teleports. It loads at startup if the world seed matches. Save/F5 writes both
+files, and mobile autosaves the player approximately every eight seconds during
+play. Restore Player in the pause menu or F9 reloads the last player snapshot
+without undoing world edits. Player saves use app-private storage on mobile; on
+desktop they live in the working directory. Delete the JSON to start with a
+fresh player. The Android writer uses the engine's internal-storage wrapper;
+desktop and iOS replace the JSON via a temporary file.

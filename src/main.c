@@ -4,6 +4,9 @@
 #include "water_handler.h"
 #include "world.h"
 #include "meshes.h"
+#include "player_stats.h"
+#include "player_rules.h"
+#include "teleport.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,15 +18,20 @@
 #if defined(MEGACRAFT_IOS)
 #include <SDL.h>
 #include <SDL_main.h>
+#include "rlgl.h"
 #endif
 #define PI_F 3.14159265358979323846f
 #define SAVE_FILE "megacraft.edits"
+#define STATS_FILE "player_stats.json"
 typedef struct { Vector3 pos; NavPoint path[64]; int count,next,ox,oz,y; float wait; unsigned serial; } Scout;
 typedef struct {
     World world; ChunkMesh meshes[VOXEL_CHUNK_MAX]; Texture2D atlas; Material material;
     Vector3 feet, direction; float yaw,pitch,vy,waterClock; bool paused,palette,grounded,wet;
     int selected; Scout scouts[3]; NavScratch nav; const char *notice; float noticeTime;
-    char savePath[1024];
+    char savePath[1024],statsPath[1024];
+    PlayerStats stats;
+    TeleportMenu teleportMenu; bool teleportOpen;
+    float statsClock;
 #if defined(MEGACRAFT_MOBILE)
     MobileControls touch; float pendingSave; bool saveDirty;
 #endif
@@ -55,16 +63,27 @@ static void move(Game*g,float dx,float dy,float dz){
     Vector3 check=g->feet;check.y-=.03f;if(collision(g,check))g->grounded=true;
 }
 static void releaseSlot(int slot,void *ctx){World*w=ctx;Game*g=(Game*)w;ReleaseChunkMesh(&g->meshes[slot]);}
+static Vector3 surfaceAt(Game*g,int x,int z,bool*dry){
+    int y=WorldSurface(&g->world,x,z,dry);
+    return (Vector3){x+.5f,y>=0?y+1.01f:1.01f,z+.5f};
+}
+static void resetMotion(Game*g){g->vy=0;g->wet=false;g->grounded=false;}
 static void spawn(Game*g){
-    for(int z=-12;z<=12;z++)for(int x=-12;x<=12;x++){
-        int h=GroundHeight(&g->world,x,z);
-        if(h>WORLD_SEA+1&&h<VOXEL_HEIGHT-3){
-            Vector3 p={x+.5f,h+1.01f,z+.5f};
-            VoxelWorldStream(&g->world.vox,x,z,2);
-            if(!collision(g,p)){g->feet=p;g->vy=0;return;}
-        }
+    VoxelWorldStream(&g->world.vox,0,0,2);
+    for(int r=0;r<=12;r++)for(int z=-r;z<=r;z++)for(int x=-r;x<=r;x++){
+        if(abs(x)!=r&&abs(z)!=r)continue;
+        bool dry;Vector3 p=surfaceAt(g,x,z,&dry);
+        if(dry&&!collision(g,p)){g->feet=p;resetMotion(g);return;}
     }
-    g->feet=(Vector3){.5f,WORLD_SEA+2.f,.5f};VoxelWorldStream(&g->world.vox,0,0,2);g->vy=0;
+    g->feet=surfaceAt(g,0,0,0);resetMotion(g);
+}
+static void teleportSurface(Game*g,int x,int z){
+    VoxelWorldStream(&g->world.vox,x,z,2);
+    g->feet=surfaceAt(g,x,z,0);resetMotion(g);
+}
+static void updateDirection(Game*g){
+    float cp=cosf(g->pitch);
+    g->direction=(Vector3){cosf(g->yaw)*cp,sinf(g->pitch),sinf(g->yaw)*cp};
 }
 static Camera3D camera(const Game*g){
     Vector3 eye={g->feet.x,g->feet.y+1.62f,g->feet.z};
@@ -143,16 +162,46 @@ static void rebuild(Game*g,int budget){
         RebuildChunkMesh(&g->world,&g->world.vox.chunks[nearest],&g->meshes[nearest]);
     }
 }
+static void increment(uint64_t *value){if(*value<UINT64_MAX)++*value;}
+static bool saveStats(Game*g){
+    g->stats.seed=g->world.seed;g->stats.x=g->feet.x;g->stats.y=g->feet.y;g->stats.z=g->feet.z;
+    g->stats.yaw=g->yaw;g->stats.pitch=g->pitch;g->stats.selected=g->selected;
+    g->statsClock=0;
+    return SavePlayerStats(g->statsPath,&g->stats);
+}
+static bool restoreStats(Game*g){
+    PlayerStats loaded;
+    if(!LoadPlayerStats(g->statsPath,&loaded)||loaded.seed!=g->world.seed)return false;
+    int x=floori(loaded.x),z=floori(loaded.z);
+    VoxelWorldStream(&g->world.vox,x,z,2);
+    Vector3 p={loaded.x,loaded.y,loaded.z};
+    g->feet=collision(g,p)?surfaceAt(g,x,z,0):p;
+    g->stats=loaded;g->yaw=loaded.yaw;g->pitch=loaded.pitch;g->selected=loaded.selected;
+    resetMotion(g);updateDirection(g);g->statsClock=0;
+    for(int i=0;i<3;i++)resetScout(g,&g->scouts[i],i);
+    return true;
+}
+static void doTeleport(Game*g,TeleportAction action,int x,int z){
+    if(action==TELEPORT_SPAWN)spawn(g);
+    else teleportSurface(g,x,z);
+    increment(&g->stats.teleports);
+    for(int i=0;i<3;i++)resetScout(g,&g->scouts[i],i);
+    rebuild(g,3);
+    g->notice=saveStats(g)?"Teleported — player saved":"Teleported — player save failed";
+    g->noticeTime=3;
+}
 static bool init(void*state){
     Game*g=state;g->world.seed=714031u;
 #if defined(MEGACRAFT_IOS)
     char *prefs=SDL_GetPrefPath("Benno111","Megacraft3D");
     if(!prefs)return false;
     int length=snprintf(g->savePath,sizeof g->savePath,"%s%s",prefs,SAVE_FILE);
+    int statLength=snprintf(g->statsPath,sizeof g->statsPath,"%s%s",prefs,STATS_FILE);
     SDL_free(prefs);
-    if(length<0||length>=(int)sizeof g->savePath)return false;
+    if(length<0||length>=(int)sizeof g->savePath||statLength<0||statLength>=(int)sizeof g->statsPath)return false;
 #else
     snprintf(g->savePath,sizeof g->savePath,"%s",SAVE_FILE);
+    snprintf(g->statsPath,sizeof g->statsPath,"%s",STATS_FILE);
 #endif
     LoadEdits(&g->world,g->savePath);
     VoxelWorldInit(&g->world.vox,GenerateChunk,releaseSlot,&g->world);
@@ -164,8 +213,11 @@ static bool init(void*state){
     if(!g->atlas.id){TraceLog(LOG_ERROR,"Missing assets/blocks.png");return false;}
     SetTextureFilter(g->atlas,TEXTURE_FILTER_POINT);
     g->material=LoadMaterialDefault();g->material.maps[MATERIAL_MAP_DIFFUSE].texture=g->atlas;
-    spawn(g);g->selected=MOSS;g->direction=(Vector3){0,0,1};g->yaw=PI_F/2;
-    for(int i=0;i<3;i++)resetScout(g,&g->scouts[i],i);
+    g->selected=MOSS;g->yaw=PI_F/2;updateDirection(g);
+    if(!restoreStats(g)){
+        spawn(g);
+        for(int i=0;i<3;i++)resetScout(g,&g->scouts[i],i);
+    }
     rebuild(g,9);
 #if !defined(MEGACRAFT_MOBILE)
     DisableCursor();
@@ -185,23 +237,25 @@ static void cursorForMenu(bool enabled){
 #endif
 }
 static void saveWorld(Game*g){
-    bool ok=SaveEdits(&g->world,g->savePath);
-    g->notice=ok?"World edits saved":"Save failed";g->noticeTime=3;
+    bool worldOK=SaveEdits(&g->world,g->savePath);
+    bool statsOK=saveStats(g),ok=worldOK&&statsOK;
+    g->notice=ok?"World and player saved":"Save failed";g->noticeTime=3;
 #if defined(MEGACRAFT_MOBILE)
     if(ok)g->saveDirty=false;
     g->pendingSave=0;
 #endif
 }
 static bool update(void*state,float dt){
-    Game*g=state;dt=clampf(dt,0,.05f);
+    Game*g=state;float elapsed=clampf(dt,0,1);dt=clampf(dt,0,.05f);
     bool pause=IsKeyPressed(KEY_ESCAPE),palette=IsKeyPressed(KEY_E),save=IsKeyPressed(KEY_F5);
+    bool teleport=IsKeyPressed(KEY_T),restore=IsKeyPressed(KEY_F9);
     bool jump=IsKeyDown(KEY_SPACE),jumpPressed=IsKeyPressed(KEY_SPACE),down=IsKeyDown(KEY_LEFT_CONTROL);
     bool destroy=IsMouseButtonPressed(MOUSE_BUTTON_LEFT),build=IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
     bool select=destroy;Vector2 selectionPoint=GetMousePosition(),md=GetMouseDelta();
     float f=(float)IsKeyDown(KEY_W)-(float)IsKeyDown(KEY_S),r=(float)IsKeyDown(KEY_D)-(float)IsKeyDown(KEY_A);
 #if defined(MEGACRAFT_MOBILE)
-    MobileActions a=ReadMobile(&g->touch,g->paused||g->palette);
-    pause|=a.pause;palette|=a.palette;save|=a.save;
+    MobileActions a=ReadMobile(&g->touch,g->paused||g->palette||g->teleportOpen);
+    pause|=a.pause;palette|=a.palette;save|=a.save;teleport|=a.teleport;
     jump|=a.jump;jumpPressed|=a.jumpPressed;down|=a.down;
     destroy=a.breakBlock;build=a.placeBlock;select=a.tapped;selectionPoint=a.tap;
     md=a.look;f+=a.move.y;r+=a.move.x;
@@ -210,7 +264,29 @@ static bool update(void*state,float dt){
     if(g->saveDirty){g->pendingSave+=dt;if(g->pendingSave>=2)save=true;}
 #endif
     if(IsKeyPressed(KEY_F10))return false;
-    if(pause){g->paused=!g->paused;g->palette=false;cursorForMenu(g->paused);}
+    if(g->paused&&select&&CheckCollisionPointRec(selectionPoint,RestorePlayerButton()))restore=true;
+    if(g->paused&&select&&CheckCollisionPointRec(selectionPoint,TeleportButton()))teleport=true;
+    if(g->teleportOpen){
+        if(save)saveWorld(g);
+        int x=0,z=0;
+        TeleportAction action=pause||teleport?TELEPORT_CANCEL:UpdateTeleport(&g->teleportMenu,select,selectionPoint,&x,&z);
+        if(action!=TELEPORT_WAIT){
+            g->teleportOpen=false;cursorForMenu(false);
+            if(action==TELEPORT_GO||action==TELEPORT_SPAWN)doTeleport(g,action,x,z);
+        }
+        return true;
+    }
+    if(teleport){
+        g->teleportOpen=true;g->paused=false;g->palette=false;
+        OpenTeleport(&g->teleportMenu,floori(g->feet.x),floori(g->feet.z));cursorForMenu(true);return true;
+    }
+    if(restore){
+        bool ok=restoreStats(g);g->notice=ok?"Player restored":"No valid player save";g->noticeTime=3;
+        if(ok){g->paused=false;g->palette=false;cursorForMenu(false);rebuild(g,3);return true;}
+    }
+    if(pause){
+        g->paused=!g->paused;g->palette=false;cursorForMenu(g->paused);
+    }
     if(palette&&!g->paused){g->palette=!g->palette;cursorForMenu(g->palette);}
     if(save)saveWorld(g);
     if(g->noticeTime>0)g->noticeTime-=dt;
@@ -227,24 +303,39 @@ static bool update(void*state,float dt){
 #else
     float sensitivity=.0027f;
 #endif
-    g->yaw+=md.x*sensitivity;g->pitch=clampf(g->pitch-md.y*sensitivity,-1.52f,1.52f);
-    float cx=cosf(g->yaw),sz=sinf(g->yaw),cp=cosf(g->pitch);
-    g->direction=(Vector3){cx*cp,sinf(g->pitch),sz*cp};
+    g->yaw=remainderf(g->yaw+md.x*sensitivity,2*PI_F);
+    g->pitch=clampf(g->pitch-md.y*sensitivity,-1.52f,1.52f);
+    float cx=cosf(g->yaw),sz=sinf(g->yaw);
+    updateDirection(g);
     float dx=cx*f-sz*r,dz=sz*f+cx*r,len=sqrtf(dx*dx+dz*dz);
     g->wet=VoxelWaterContains(&g->world.vox,WATER,g->feet.x,g->feet.y+.8f,g->feet.z);
     float speed=g->wet?3.2f:IsKeyDown(KEY_LEFT_SHIFT)?7.4f:4.7f;
     if(len>1){dx/=len;dz/=len;}
-    if(g->wet)g->vy=jump?3.0f:down?-3.0f:-.7f;
-    else {if(g->grounded&&jumpPressed)g->vy=7.6f;g->vy=fmaxf(-30,g->vy-21*dt);}
+    bool wasWet=g->wet;
+    Vector3 previous=g->feet;
+    if(wasWet)g->vy=jump?3.0f:down?-3.0f:-.7f;
+    else {
+        if(g->grounded&&jumpPressed){g->vy=7.6f;increment(&g->stats.jumps);}
+        g->vy=fmaxf(-30,g->vy-21*dt);
+    }
     move(g,dx*speed*dt,g->vy*dt,dz*speed*dt);
+    g->wet=VoxelWaterContains(&g->world.vox,WATER,g->feet.x,g->feet.y+.8f,g->feet.z);
+    // Boost once when rising out of the swim volume, not while submerged.
+    if(ApplyWaterExitBoost(wasWet,g->wet,jump,previous.y,g->feet.y,&g->vy))increment(&g->stats.waterJumps);
+    g->stats.playSeconds+=elapsed;
+    g->stats.distance+=hypot((double)g->feet.x-previous.x,(double)g->feet.z-previous.z);
     VoxelWorldStream(&g->world.vox,floori(g->feet.x),floori(g->feet.z),2);
     if(g->feet.y<-2)spawn(g);
     int wheel=(int)GetMouseWheelMove();if(wheel)g->selected=((g->selected-1+wheel)%128+128)%128+1;
     for(int i=0;i<9;i++)if(IsKeyPressed(KEY_ONE+i))g->selected=i+1;
     Pick p=pick(g);
     bool changed=false;
-    if(p.hit&&destroy)changed=EditBlock(&g->world,p.x,p.y,p.z,AIR);
-    if(p.hit&&build)changed=place(g,p)||changed;
+    if(p.hit&&destroy&&EditBlock(&g->world,p.x,p.y,p.z,AIR)){changed=true;increment(&g->stats.broken);}
+    if(p.hit&&build&&place(g,p)){changed=true;increment(&g->stats.placed);}
+#if defined(MEGACRAFT_MOBILE)
+    g->statsClock+=elapsed;
+    if(g->statsClock>=8.0f)saveStats(g);
+#endif
 #if defined(MEGACRAFT_MOBILE)
     if(changed)g->saveDirty=true;
 #else
@@ -281,7 +372,11 @@ static void draw(const void*state){
     if(VoxelWaterContains(&g->world.vox,WATER,g->feet.x,g->feet.y+1.62f,g->feet.z))DrawRectangle(0,0,w,h,(Color){20,100,150,90});
     const Color panel={23,36,49,225},accent={246,190,103,255};
     DrawRectangleRounded((Rectangle){14,14,285,70},.15f,8,panel);
+#if defined(MEGACRAFT_IOS)
+    DrawText("MEGACRAFT 3D  |  Metal",25,23,20,accent);
+#else
     DrawText("MEGACRAFT 3D",25,23,20,accent);
+#endif
     DrawText(TextFormat("%d / %d / %d   %d FPS",floori(g->feet.x),floori(g->feet.y),floori(g->feet.z),GetFPS()),25,52,16,RAYWHITE);
     DrawLine(w/2-7,h/2,w/2+7,h/2,RAYWHITE);DrawLine(w/2,h/2-7,w/2,h/2+7,RAYWHITE);
 #if defined(MEGACRAFT_MOBILE)
@@ -290,17 +385,19 @@ static void draw(const void*state){
     DrawTexturePro(g->atlas,tileRect(g->selected),(Rectangle){bx+8,by+5,32,32},(Vector2){0},0,WHITE);
     DrawText(blockNames[g->selected],bx+47,by+5,14,RAYWHITE);
     DrawText("Tap for materials",bx+47,by+23,12,accent);
-    if(!g->palette&&!g->paused)DrawMobile(&g->touch);
+    if(!g->palette&&!g->paused&&!g->teleportOpen)DrawMobile(&g->touch);
 #else
     int bx=w/2-145,by=h-83;
     DrawRectangleRounded((Rectangle){bx,by,290,69},.15f,8,panel);
     DrawTexturePro(g->atlas,tileRect(g->selected),(Rectangle){bx+12,by+10,48,48},(Vector2){0},0,WHITE);
     DrawText(blockNames[g->selected],bx+70,by+12,19,RAYWHITE);
     DrawText(TextFormat("Material %03d / 128  |  E",g->selected),bx+70,by+39,15,accent);
-    DrawText("WASD move  |  L/R click edit  |  E materials  |  F5 save",14,h-105,15,RAYWHITE);
+    DrawText("WASD move | L/R edit | E materials | T teleport | F5 save | F9 load",14,h-105,15,RAYWHITE);
 #endif
     if(g->noticeTime>0)DrawText(g->notice,14,94,18,accent);
-    if(g->paused){
+    if(g->teleportOpen){
+        DrawTeleport(&g->teleportMenu);
+    }else if(g->paused){
         DrawRectangle(0,0,w,h,(Color){13,23,33,180});
         const char*title="Exploration paused";DrawText(title,w/2-MeasureText(title,36)/2,h/2-65,36,WHITE);
 #if defined(MEGACRAFT_MOBILE)
@@ -309,6 +406,11 @@ static void draw(const void*state){
         const char*help="Esc resume   |   F5 save   |   F10 quit";
 #endif
         DrawText(help,w/2-MeasureText(help,19)/2,h/2,19,accent);
+        Rectangle restore=RestorePlayerButton(),tele=TeleportButton();
+        DrawRectangleRounded(restore,.15f,8,panel);
+        DrawText("Restore player",(int)restore.x+18,(int)restore.y+10,18,RAYWHITE);
+        DrawRectangleRounded(tele,.15f,8,panel);
+        DrawText("Teleport",(int)tele.x+8,(int)tele.y+10,14,RAYWHITE);
     }else if(g->palette){
         DrawRectangle(0,0,w,h,(Color){13,23,33,235});
         DrawText("Material library",25,20,26,accent);
@@ -338,7 +440,7 @@ static void draw(const void*state){
 }
 static void shutdown(void*state){
     Game*g=state;
-    if(g->atlas.id)SaveEdits(&g->world,g->savePath);
+    if(g->atlas.id){SaveEdits(&g->world,g->savePath);saveStats(g);}
     VoxelWorldDestroy(&g->world.vox);
     if(g->material.maps){g->material.maps[MATERIAL_MAP_DIFFUSE].texture=(Texture2D){0};UnloadMaterial(g->material);}
     if(g->atlas.id)UnloadTexture(g->atlas);
@@ -350,6 +452,9 @@ int main(int argc,char **argv){
 #if defined(MEGACRAFT_ANDROID)
     InitWindow(0,0,"Megacraft 3D");
 #elif defined(MEGACRAFT_IOS)
+    if(!rlSetGraphicsBackend(RL_METAL)){
+        TraceLog(LOG_ERROR,"Unable to initialize the native Metal renderer");free(g);return 1;
+    }
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_HIGHDPI);
     InitWindow(1280,720,"Megacraft 3D");
 #else

@@ -1,5 +1,6 @@
 #include "mobile.h"
 #include "input.h"
+#include "teleport.h"
 #include <math.h>
 enum { ROLE_NONE,ROLE_STICK,ROLE_LOOK,ROLE_JUMP,ROLE_DOWN };
 static float limit(float n,float lo,float hi){return fmaxf(lo,fminf(hi,n));}
@@ -26,6 +27,7 @@ MobileActions ReadMobile(MobileControls *c,bool modal){
             if(modal){a.tap=t.position;a.tapped=true;}
             else if(CheckCollisionPointRec(t.position,MobileMenuButton()))a.pause=true;
             else if(CheckCollisionPointRec(t.position,MobileSaveButton()))a.save=true;
+            else if(CheckCollisionPointRec(t.position,TeleportButton()))a.teleport=true;
             else if(CheckCollisionPointRec(t.position,materialButton()))a.palette=true;
             else if(CheckCollisionPointRec(t.position,button(1,1)))a.breakBlock=true;
             else if(CheckCollisionPointRec(t.position,button(0,1)))a.placeBlock=true;
@@ -61,5 +63,5 @@ void DrawMobile(const MobileControls*c){
     DrawCircleV((Vector2){center.x+c->stick.x*r*.64f,center.y-c->stick.y*r*.64f},r*.28f,RAYWHITE);
     drawButton(button(1,1),"Break");drawButton(button(0,1),"Place");
     drawButton(button(1,0),"Dive");drawButton(button(0,0),"Jump");
-    drawButton(MobileMenuButton(),"Pause");drawButton(MobileSaveButton(),"Save");
+    drawButton(MobileMenuButton(),"Pause");drawButton(MobileSaveButton(),"Save");drawButton(TeleportButton(),"Teleport");
 }

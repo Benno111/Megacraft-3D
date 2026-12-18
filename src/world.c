@@ -50,6 +50,15 @@ void GenerateChunk(VoxelChunk*c,void *context){
     }
     for(int i=0;i<w->count;i++){Edit e=w->edits[i];cell(c,e.x,e.y,e.z,e.id);}
 }
+int WorldSurface(World*w,int x,int z,bool*dry){
+    if(dry)*dry=false;
+    if(!VoxelLoaded(&w->vox,x,z))return -1;
+    for(int y=VOXEL_HEIGHT-1;y>=0;y--){
+        uint8_t id=VoxelGet(&w->vox,x,y,z);
+        if(id!=AIR){if(dry)*dry=id!=WATER;return y;}
+    }
+    return -1;
+}
 bool EditBlock(World*w,int x,int y,int z,uint8_t id){
     if(y<=0||y>=VOXEL_HEIGHT||id>BLOCK_COUNT||!VoxelLoaded(&w->vox,x,z))return false;
     int i;
