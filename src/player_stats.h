@@ -2,10 +2,11 @@
 #define MEGA_PLAYER_STATS_H
 #include <stdbool.h>
 #include <stdint.h>
-enum { PLAYER_COORD_LIMIT=1000000 };
+#include "coordinates.h"
 typedef struct {
     unsigned seed;
-    float x,y,z,yaw,pitch;
+    double x,z;
+    float y,yaw,pitch;
     int selected;
     double playSeconds,distance;
     uint64_t placed,broken,jumps,waterJumps,teleports;

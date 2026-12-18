@@ -16,8 +16,7 @@ extern FILE *android_fopen(const char *fileName,const char *mode);
 #define fopen android_fopen
 #endif
 static bool valid(const PlayerStats*s){
-    return isfinite(s->x)&&isfinite(s->y)&&isfinite(s->z)&&
-        fabsf(s->x)<=PLAYER_COORD_LIMIT&&fabsf(s->z)<=PLAYER_COORD_LIMIT&&s->y>=0&&s->y<=128&&
+    return WorldCoordinateValid(s->x)&&WorldCoordinateValid(s->z)&&isfinite(s->y)&&s->y>=0&&s->y<=128&&
         isfinite(s->yaw)&&fabsf(s->yaw)<=6.4f&&isfinite(s->pitch)&&fabsf(s->pitch)<=1.53f&&
         s->selected>=1&&s->selected<=128&&isfinite(s->playSeconds)&&s->playSeconds>=0&&
         isfinite(s->distance)&&s->distance>=0;
@@ -68,11 +67,11 @@ bool LoadPlayerStats(const char*path,PlayerStats*out){
         uint64_t iv=0;double dv=0;
         if(field==0||field==1||field==7||field>=10){if(!u64(value,&iv))return false;}
         else if(!decimal(value,&dv))return false;
-        if(field>=2&&field<=6&&fabs(dv)>FLT_MAX)return false;
+        if((field==3||field==5||field==6)&&fabs(dv)>FLT_MAX)return false;
         switch(field){
             case 0:if(iv!=1)return false;break;
             case 1:if(iv>UINT32_MAX)return false;s.seed=(unsigned)iv;break;
-            case 2:s.x=(float)dv;break;case 3:s.y=(float)dv;break;case 4:s.z=(float)dv;break;
+            case 2:s.x=dv;break;case 3:s.y=(float)dv;break;case 4:s.z=dv;break;
             case 5:s.yaw=(float)dv;break;case 6:s.pitch=(float)dv;break;
             case 7:if(iv>128)return false;s.selected=(int)iv;break;
             case 8:s.playSeconds=dv;break;case 9:s.distance=dv;break;
@@ -98,7 +97,7 @@ bool SavePlayerStats(const char*path,const PlayerStats*s){
     FILE*f=fopen(temp,"wb");
 #endif
     if(!f)return false;
-    bool ok=fprintf(f,"{\n  \"version\": 1,\n  \"seed\": %u,\n  \"x\": %.9g,\n  \"y\": %.9g,\n  \"z\": %.9g,\n  \"yaw\": %.9g,\n  \"pitch\": %.9g,\n  \"selected_block\": %d,\n  \"play_seconds\": %.17g,\n  \"distance_traveled\": %.17g,\n  \"blocks_placed\": %" PRIu64 ",\n  \"blocks_broken\": %" PRIu64 ",\n  \"jumps\": %" PRIu64 ",\n  \"water_exit_jumps\": %" PRIu64 ",\n  \"teleports\": %" PRIu64 "\n}\n",
+    bool ok=fprintf(f,"{\n  \"version\": 1,\n  \"seed\": %u,\n  \"x\": %.17g,\n  \"y\": %.9g,\n  \"z\": %.17g,\n  \"yaw\": %.9g,\n  \"pitch\": %.9g,\n  \"selected_block\": %d,\n  \"play_seconds\": %.17g,\n  \"distance_traveled\": %.17g,\n  \"blocks_placed\": %" PRIu64 ",\n  \"blocks_broken\": %" PRIu64 ",\n  \"jumps\": %" PRIu64 ",\n  \"water_exit_jumps\": %" PRIu64 ",\n  \"teleports\": %" PRIu64 "\n}\n",
         s->seed,s->x,s->y,s->z,s->yaw,s->pitch,s->selected,s->playSeconds,s->distance,
         s->placed,s->broken,s->jumps,s->waterJumps,s->teleports)>0;
     if(fclose(f)!=0)ok=false;

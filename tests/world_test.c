@@ -1,5 +1,7 @@
 #include "world.h"
 #include "player_rules.h"
+#include "coordinates.h"
+#include "water_handler.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -25,6 +27,22 @@ int main(void){
  assert(WorldSurface(w,-300,900,&dry)==63&&dry);
  assert(EditBlock(w,-300,63,900,WATER));
  assert(WorldSurface(w,-300,900,&dry)==63&&!dry);
+ /* Opposite ends of the coordinate space must stream directly, preserve
+    edits, and avoid overflowing chunk-local offsets. */
+ int farX=WORLD_COORD_MAX,farZ=WORLD_COORD_MIN;
+ VoxelWorldStream(&w->vox,farX,farZ,2);
+ assert(WorldSurface(w,farX,farZ,&dry)>=0);
+ assert(EditBlock(w,farX,63,farZ,STONE));
+ VoxelWaterStep(&w->vox,WATER,farX,farZ,8);
+ VoxelWorldStream(&w->vox,farZ,farX,2);
+ assert(WorldSurface(w,farZ,farX,&dry)>=0);
+ assert(EditBlock(w,farZ,63,farX,LEAVES));
+ VoxelWorldStream(&w->vox,farX,farZ,2);
+ assert(VoxelGet(&w->vox,farX,63,farZ)==STONE);
+ assert(SaveEdits(w,"world-test.edits"));w->count=0;
+ assert(LoadEdits(w,"world-test.edits"));
+ VoxelWorldStream(&w->vox,farZ,farX,2);
+ assert(VoxelGet(&w->vox,farZ,63,farX)==LEAVES);
  float vy=3;
  assert(ApplyWaterExitBoost(true,false,true,22.f,22.1f,&vy)&&vy==9);
  assert(!ApplyWaterExitBoost(false,false,true,22.1f,22.2f,&vy)&&vy==9);

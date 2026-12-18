@@ -47,9 +47,13 @@ iOS now selects the engine's native Metal renderer before window creation; other
 platforms retain their existing graphics backend. Jump while swimming upward to
 receive a 9 m/s upward boost as the player leaves the water.
 
-Press T or tap Teleport to enter signed X/Z coordinates (within ±999999); the
-game streams the destination and chooses its upper surface automatically.
-Spawn returns to the origin area. Teleporting does not count as distance walked.
+Press T or tap Teleport to enter signed X/Z coordinates. The old one-million-block cap has been removed. The engine's
+signed 32-bit voxel addresses allow X/Z from -2147483520 to 2147483519
+(including a 128-block safety margin for terrain and neighboring chunks).
+The game streams the destination and chooses its upper surface automatically.
+Rendering uses chunk-local meshes and a player-relative origin to retain
+precision far from spawn. Spawn returns to the origin area. Teleporting does
+not count as distance walked.
 
 `player_stats.json` is separate from the world edit log. It stores the version,
 world seed, player position, camera yaw/pitch, selected block, time played,

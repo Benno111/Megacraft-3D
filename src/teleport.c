@@ -29,11 +29,6 @@ static void edit(TeleportMenu*m,int key){
         s[n]=(char)key;s[n+1]=0;
     }
 }
-static bool coord(const char*s,int*v){
-    char*end;long n=strtol(s,&end,10);
-    if(!*s||*end||end==s||n<=-PLAYER_COORD_LIMIT||n>=PLAYER_COORD_LIMIT)return false;
-    *v=(int)n;return true;
-}
 TeleportAction UpdateTeleport(TeleportMenu*m,bool tapped,Vector2 point,int*x,int*z){
     const char keys[]="123-456B7890";
     if(IsKeyPressed(KEY_TAB))m->focus=1-m->focus;
@@ -49,7 +44,7 @@ TeleportAction UpdateTeleport(TeleportMenu*m,bool tapped,Vector2 point,int*x,int
         if(CheckCollisionPointRec(point,action(2)))go=true;
     }
     if(go){
-        if(coord(m->coord[0],x)&&coord(m->coord[1],z))return TELEPORT_GO;
+        if(ParseTeleportCoordinate(m->coord[0],x)&&ParseTeleportCoordinate(m->coord[1],z))return TELEPORT_GO;
         m->invalid=true;
     }
     return TELEPORT_WAIT;
@@ -66,11 +61,11 @@ void DrawTeleport(const TeleportMenu*m){
     for(int i=0;i<2;i++){
         Rectangle r=field(i);DrawRectangleRounded(r,.15f,8,button);
         if(m->focus==i)DrawRectangleLinesEx(r,2,accent);
-        centered(r,TextFormat("%s: %s",i?"Z":"X",m->coord[i]),18,RAYWHITE);
+        centered(r,TextFormat("%s: %s",i?"Z":"X",m->coord[i]),14,RAYWHITE);
     }
     const char*keys[]={"1","2","3","+/-","4","5","6","Del","7","8","9","0"};
     for(int i=0;i<12;i++){Rectangle r=digit(i);DrawRectangleRounded(r,.12f,8,button);centered(r,keys[i],19,RAYWHITE);}
-    centered(rect(20,251,400,22),m->invalid?"Enter coordinates between -999999 and 999999":"Choose X and Z; the game finds the surface",14,m->invalid?ORANGE:RAYWHITE);
+    centered(rect(20,251,400,22),m->invalid?TextFormat("X/Z range: %d to %d",WORLD_COORD_MIN,WORLD_COORD_MAX):"Choose X and Z; the game finds the surface",14,m->invalid?ORANGE:RAYWHITE);
     const char*labels[]={"Cancel","Spawn","Teleport"};
     for(int i=0;i<3;i++){Rectangle r=action(i);DrawRectangleRounded(r,.12f,8,i==2?accent:button);centered(r,labels[i],18,i==2?panel:RAYWHITE);}
 }

@@ -55,7 +55,7 @@ void RebuildChunkMesh(World*w,VoxelChunk*c,ChunkMesh*m){
         int layer=id==WATER;
         for(int f=0;f<6;f++)if(visible(id,near(w,c,x+normal[f][0],y+normal[f][1],z+normal[f][2]))){
             if(!pass)count[layer]++;
-            else face(layer?&m->water:&m->solid,&v[layer],c->cx*16+x,y,c->cz*16+z,f,id);
+            else face(layer?&m->water:&m->solid,&v[layer],x,y,z,f,id);
         }
       }
       if(!pass){allocate(&m->solid,count[0]);allocate(&m->water,count[1]);}

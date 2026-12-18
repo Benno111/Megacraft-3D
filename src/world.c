@@ -22,9 +22,9 @@ static float noise(const World*w,int x,int z,int scale){
 }
 int GroundHeight(const World*w,int x,int z){return 15+(int)(noise(w,x,z,64)*16+noise(w,x,z,16)*5);}
 static void cell(VoxelChunk*c,int x,int y,int z,uint8_t id){
-    int lx=x-c->cx*16,lz=z-c->cz*16;
+    int64_t lx=(int64_t)x-(int64_t)c->cx*16,lz=(int64_t)z-(int64_t)c->cz*16;
     if(lx<0||lx>=16||lz<0||lz>=16||y<0||y>=VOXEL_HEIGHT)return;
-    int i=VoxelIndex(lx,y,lz);
+    int i=VoxelIndex((int)lx,y,(int)lz);
     c->cells[i]=id;c->water[i]=id==WATER?VOXEL_WATER_SOURCE:0;
 }
 void GenerateChunk(VoxelChunk*c,void *context){
